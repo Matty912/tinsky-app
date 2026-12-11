@@ -13,7 +13,7 @@ import {
   DollarSign, ArrowUpDown, FileText, Lightbulb, TrendingUp, ExternalLink,
   Trophy, Share2, Square, RectangleVertical, BarChart3, MessageCircle,
   Send, Sparkles, AlertCircle, PartyPopper, CalendarDays, Wand2,
-  Palette, Frame, Tag, Rocket, LogOut, Lock
+  Palette, Frame, Tag, Rocket, LogOut, Lock, Mic, Volume2
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, CartesianGrid } from "recharts";
 import LampDesigner from "./LampDesigner";
@@ -854,7 +854,7 @@ export default function App() {
             ) : tab === "resumen" ? (
               <Resumen data={data} />
             ) : tab === "asistente" ? (
-              <Asistente data={data} />
+              <Asistente data={data} addVenta={addVenta} />
             ) : tab === "pedidos" ? (
               <Pedidos data={data} addOrder={addOrder} updateOrder={updateOrder} deleteOrder={deleteOrder} registrarCobroPedido={registrarCobroPedido} />
             ) : tab === "stock" ? (
@@ -1343,21 +1343,92 @@ const PREGUNTAS_SUGERIDAS = [
   "¿Qué productos tienen mejor margen?",
 ];
 
-function Asistente({ data }) {
+const CANTIDADES_EN_TEXTO = { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10 };
+
+function cantidadEnTexto(texto) {
+  const match = texto.match(/\b(\d{1,3}|un|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/);
+  if (!match) return null;
+  return Number(match[1]) || CANTIDADES_EN_TEXTO[match[1]] || null;
+}
+
+function prepararVentaDesdeTexto(texto, productos) {
+  const q = quitarAcentos(texto.toLowerCase());
+  const esPedidoDeVenta = /\bvendi\b/.test(q) || /\b(?:registra|registrar|anota|anotar|carga|cargar|agrega|agregar)\s+(?:una?\s+)?venta\b/.test(q);
+  if (!esPedidoDeVenta) return null;
+
+  const producto = [...(productos || [])]
+    .filter((p) => p.nombre)
+    .sort((a, b) => quitarAcentos(b.nombre.toLowerCase()).length - quitarAcentos(a.nombre.toLowerCase()).length)
+    .find((p) => q.includes(quitarAcentos(p.nombre.toLowerCase())));
+  if (!producto) return { error: "No encontré ese producto en tu catálogo. Decime el nombre tal como aparece en Productos y lo intento de nuevo." };
+
+  const nombre = quitarAcentos(producto.nombre.toLowerCase());
+  const indice = q.indexOf(nombre);
+  const antes = q.slice(0, indice);
+  const despues = q.slice(indice + nombre.length);
+  const cantidadDespues = cantidadEnTexto(despues.split(/\b(total|por|efectivo|transferencia|mercado pago|tarjeta|otro)\b/)[0]);
+  const cantidadAntes = cantidadEnTexto(antes.split(/\b(vendi|registrar|registra|venta|de|anotar|anota|cargar|carga|agregar|agrega)\b/).pop() || "");
+  const cantidad = cantidadDespues || cantidadAntes || 1;
+
+  const pago = ["Mercado Pago", "Transferencia", "Efectivo", "Tarjeta", "Otro"].find((medio) => q.includes(quitarAcentos(medio.toLowerCase())));
+  const totalExplícito = q.match(/\btotal\s*(?:de|:)?\s*(?:ars\s*)?\$?\s*([\d.,]+)/);
+  const montoSimple = cantidad === 1 ? q.match(/\b(?:por|a)\s*(?:ars\s*)?\$?\s*([\d.,]+)/) : null;
+  const montoTexto = totalExplícito?.[1] || montoSimple?.[1];
+  const monto = montoTexto ? Number(montoTexto.replace(/\D/g, "")) : 0;
+
+  if (!monto) {
+    return { error: cantidad > 1
+      ? "Para no confundir el precio por unidad con el total, decime el total de la venta. Ejemplo: “Vendí 2 llaveros, total 10000, en efectivo”."
+      : "Me falta el monto. Decime el total en pesos, por ejemplo: “Vendí una maceta por 5000 en efectivo”." };
+  }
+  if (!pago) return { error: "Me falta el medio de pago. Decime si fue efectivo, transferencia, Mercado Pago, tarjeta u otro." };
+
+  return {
+    venta: {
+      tipo: "producto",
+      refId: producto.id,
+      nombre: producto.nombre,
+      cantidad,
+      medioPago: pago,
+      monto,
+      costo: (Number(producto.costo) || 0) * cantidad,
+    },
+  };
+}
+
+function Asistente({ data, addVenta }) {
   const [mensajes, setMensajes] = useState([
-    { rol: "asistente", texto: "Hola, soy el asistente de Tinsky. Puedo responder preguntas sobre tus pedidos, ventas, stock y productos usando los datos que ya cargaste en la app. Probá con alguna de las preguntas sugeridas, o escribí la tuya." },
+    { rol: "asistente", texto: "Hola, soy el asistente de Tinsky. Puedo responder consultas frecuentes sobre tus pedidos, ventas, stock y productos. También puedo preparar una venta; te voy a mostrar los datos y pedir confirmación antes de guardarla." },
   ]);
   const [input, setInput] = useState("");
+  const [ventaPendiente, setVentaPendiente] = useState(null);
+  const [guardandoVenta, setGuardandoVenta] = useState(false);
+  const [escuchando, setEscuchando] = useState(false);
+  const [errorVoz, setErrorVoz] = useState("");
   const recomendaciones = useMemo(() => A.recomendaciones(data), [data]);
   const listRef = useRef(null);
+  const reconocimientoRef = useRef(null);
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [mensajes]);
 
+  useEffect(() => () => reconocimientoRef.current?.abort(), []);
+
   const enviar = (texto) => {
     const pregunta = (texto ?? input).trim();
     if (!pregunta) return;
+    const preparada = prepararVentaDesdeTexto(pregunta, data.products);
+    if (preparada) {
+      setMensajes((m) => [
+        ...m,
+        { rol: "usuario", texto: pregunta },
+        { rol: "asistente", texto: preparada.error || `Preparé la venta de ${preparada.venta.cantidad} × ${preparada.venta.nombre}. Revisá el resumen antes de guardarla.` },
+      ]);
+      setVentaPendiente(preparada.venta || null);
+      setInput("");
+      return;
+    }
     const respuesta = responderPregunta(pregunta, data);
     setMensajes((m) => [
       ...m,
@@ -1368,6 +1439,55 @@ function Asistente({ data }) {
       },
     ]);
     setInput("");
+  };
+
+  const iniciarDictado = () => {
+    const Reconocimiento = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Reconocimiento) {
+      setErrorVoz("Este navegador no ofrece dictado por voz. Podés escribir la pregunta.");
+      return;
+    }
+    setErrorVoz("");
+    const reconocimiento = new Reconocimiento();
+    reconocimiento.lang = "es-AR";
+    reconocimiento.interimResults = false;
+    reconocimiento.maxAlternatives = 1;
+    reconocimiento.onresult = (evento) => {
+      setInput(evento.results?.[0]?.[0]?.transcript || "");
+    };
+    reconocimiento.onerror = () => {
+      setErrorVoz("No pude tomar el dictado. Revisá el permiso del micrófono o escribí el mensaje.");
+      setEscuchando(false);
+    };
+    reconocimiento.onend = () => setEscuchando(false);
+    reconocimientoRef.current = reconocimiento;
+    setEscuchando(true);
+    try {
+      reconocimiento.start();
+    } catch {
+      setEscuchando(false);
+      setErrorVoz("No pude iniciar el micrófono. Probá de nuevo o escribí el mensaje.");
+    }
+  };
+
+  const leerEnVozAlta = (texto) => {
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const locucion = new SpeechSynthesisUtterance(texto);
+    locucion.lang = "es-AR";
+    window.speechSynthesis.speak(locucion);
+  };
+
+  const confirmarVenta = async () => {
+    if (!ventaPendiente || guardandoVenta) return;
+    setGuardandoVenta(true);
+    const guardada = await addVenta(ventaPendiente);
+    setGuardandoVenta(false);
+    setVentaPendiente(null);
+    setMensajes((m) => [
+      ...m,
+      { rol: "asistente", texto: guardada ? "Listo, guardé la venta en Tinsky." : "No pude confirmar el guardado. Revisá el aviso de sincronización de Tinsky antes de volver a intentarlo." },
+    ]);
   };
 
   return (
@@ -1392,9 +1512,26 @@ function Asistente({ data }) {
           {mensajes.map((m, i) => (
             <div key={i} className={"chat-bubble " + m.rol}>
               {m.texto}
+              {m.rol === "asistente" && "speechSynthesis" in window && (
+                <button type="button" className="asistente-leer" onClick={() => leerEnVozAlta(m.texto)} aria-label="Escuchar respuesta"><Volume2 size={13} /></button>
+              )}
             </div>
           ))}
         </div>
+
+        {ventaPendiente && (
+          <div className="asistente-venta-pendiente">
+            <strong>Revisá la venta</strong>
+            <span>{ventaPendiente.cantidad} × {ventaPendiente.nombre}</span>
+            <span>Total: {formatARS(ventaPendiente.monto)} · {ventaPendiente.medioPago}</span>
+            <div className="form-actions">
+              <button type="button" className="btn-secondary" onClick={() => setVentaPendiente(null)} disabled={guardandoVenta}>Cancelar</button>
+              <button type="button" className="btn-accent" onClick={confirmarVenta} disabled={guardandoVenta}>
+                <CheckCircle2 size={14} /> {guardandoVenta ? "Guardando…" : "Confirmar y guardar"}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="asistente-sugerencias">
           {PREGUNTAS_SUGERIDAS.map((p) => (
@@ -1412,10 +1549,15 @@ function Asistente({ data }) {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Escribí tu pregunta..."
+            placeholder="Preguntá o dictá una venta..."
           />
+          <button type="button" className={"btn-secondary asistente-mic" + (escuchando ? " escuchando" : "")} onClick={iniciarDictado} aria-label={escuchando ? "Escuchando" : "Dictar mensaje"} title={escuchando ? "Escuchando…" : "Dictar mensaje"}>
+            <Mic size={15} />
+          </button>
           <button type="submit" className="btn-accent"><Send size={15} /></button>
         </form>
+        {errorVoz && <p className="asistente-voz-error">{errorVoz}</p>}
+        <p className="asistente-ayuda">Para una venta: producto del catálogo, cantidad, total y medio de pago. Ej.: “Vendí 2 llaveros, total 10000, en efectivo”. Revisá el texto dictado antes de enviarlo.</p>
       </div>
     </div>
   );
@@ -5445,6 +5587,14 @@ const CSS = `
   font-size: 13px;
 }
 .asistente-input-row .btn-accent { padding: 10px 14px; }
+.asistente-mic { padding: 10px 12px; flex: 0 0 auto; }
+.asistente-mic.escuchando { color: var(--danger); border-color: var(--danger); animation: asistente-pulso 1s ease-in-out infinite; }
+.asistente-voz-error, .asistente-ayuda { margin: 0; padding: 0 16px 10px; color: var(--ink-soft); font-size: 11px; line-height: 1.4; }
+.asistente-voz-error { color: var(--danger); }
+.asistente-ayuda { padding-bottom: 12px; }
+.asistente-leer { display: inline-flex; vertical-align: middle; margin-left: 6px; padding: 3px; border: 0; background: transparent; color: var(--ink-soft); cursor: pointer; }
+.asistente-venta-pendiente { display: flex; flex-direction: column; gap: 6px; margin: 0 16px 10px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); color: var(--ink); font-size: 12px; }
+@keyframes asistente-pulso { 50% { opacity: .45; } }
 
 .calendario-config { display: flex; align-items: center; }
 .calendario-config label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-soft); font-weight: 500; }
@@ -5714,3 +5864,5 @@ const CSS = `
 .tinsky-root[data-theme="dark"] .btn-accent,
 .tinsky-root[data-theme="dark"] .btn-mini { color: #0D1117; }
 `;
+
+
