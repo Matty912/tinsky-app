@@ -117,6 +117,10 @@ const FONTS_LINK = "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@
 
 const STORAGE_KEY = "tinsky-app-data";
 const THEME_KEY = "tinsky-theme";
+// Demo mode is enabled only on the preview URL with ?modo=prueba.
+const DEMO_MODE = new URLSearchParams(window.location.search).get("modo") === "prueba";
+const DEMO_DATA_KEY = "tinsky-demo-data-v1";
+const DEMO_THEME_KEY = "tinsky-demo-theme-v1";
 const PRODUCT_3MF_BUCKET = "tinsky-product-3mf";
 const MAX_PRODUCT_3MF_BYTES = 50 * 1024 * 1024;
 
@@ -347,6 +351,20 @@ const defaultData = {
   },
 };
 
+function demoInitialData() {
+  return {
+    ...defaultData,
+    products: [
+      { id: "demo-llavero", nombre: "Llavero geométrico", costo: 700, precioUnitario: 2500, categoria: "Accesorios", pesoGramos: 18, tiempoImpresionHoras: 0.7, foto: "", archivo3mf: null, mayoristaTiers: defaultTiers() },
+      { id: "demo-maceta", nombre: "Maceta hexagonal", costo: 2200, precioUnitario: 6500, categoria: "Decoración", pesoGramos: 85, tiempoImpresionHoras: 3.2, foto: "", archivo3mf: null, mayoristaTiers: defaultTiers() },
+      { id: "demo-soporte", nombre: "Soporte para celular", costo: 1400, precioUnitario: 4200, categoria: "Organización", pesoGramos: 55, tiempoImpresionHoras: 2, foto: "", archivo3mf: null, mayoristaTiers: defaultTiers() },
+    ],
+    orders: [{ id: "demo-pedido", cliente: "Cliente de prueba", producto: "Maceta hexagonal", cantidad: 2, precioTotal: 13000, fechaCreacion: todayISO(), fechaEntrega: todayISO(), estado: "pendiente", pesoEstimado: 170, tiempoEstimado: 6.4, costoEstimado: 4400, notas: "Pedido ficticio para probar el asistente", pagos: [] }],
+    stock: [{ id: "demo-stock", material: "PLA", color: "Rojo", pesoRestante: 620, alertaMinimo: 200 }],
+    ventas: [{ id: "demo-venta", tipo: "producto", nombre: "Llavero geométrico", cantidad: 2, medioPago: "Efectivo", monto: 5000, costo: 1400, fecha: todayISO(), hora: "10:00" }],
+  };
+}
+
 const CONTACTO = { instagram: "tinsky.ok", whatsapp: "116835739" };
 
 const TIPOS_COMPRA = ["Filamento", "Repuesto / parte", "Insumo", "Otro"];
@@ -416,6 +434,12 @@ export default function App() {
   const pendingSaveCount = useRef(0);
 
   useEffect(() => {
+    if (DEMO_MODE) {
+      setAuthOk(true);
+      setAuthReady(true);
+      setSyncStatus({ state: "synced", message: "Prueba local en este navegador." });
+      return undefined;
+    }
     if (!supabase) {
       setAuthReady(true);
       return undefined;
@@ -450,7 +474,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!authOk || !loaded) return undefined;
+    if (DEMO_MODE || !authOk || !loaded) return undefined;
     const warnBeforeLeave = (event) => {
       const hasPendingChanges =
         pendingSaveCount.current > 0 ||
@@ -465,7 +489,7 @@ export default function App() {
   }, [authOk, loaded, saveError, syncStatus.state]);
 
   useEffect(() => {
-    if (!authOk) return;
+    if (!authOk || DEMO_MODE) return;
     const handleOnline = () => storage.syncPending();
     const handleOffline = () => setSyncStatus((current) => ["pending", "syncing", "conflict"].includes(current.state) ? current : { state: "offline", message: "Sin conexión. Los cambios se guardan en este dispositivo." });
     window.addEventListener("online", handleOnline);
@@ -479,7 +503,7 @@ export default function App() {
   }, [authOk]);
 
   useEffect(() => {
-    if (!authOk || !loaded) return;
+    if (DEMO_MODE || !authOk || !loaded) return;
     let alive = true;
     const refreshFromCloud = async () => {
       if (!navigator.onLine) return;
@@ -503,7 +527,7 @@ export default function App() {
     if (!authOk) return;
     (async () => {
       try {
-        const value = await storage.getItem(THEME_KEY);
+        const value = DEMO_MODE ? localStorage.getItem(DEMO_THEME_KEY) : await storage.getItem(THEME_KEY);
         if (value) setTheme(value);
       } catch (e) {
         // sin preferencia guardada, se queda en "dark"
@@ -515,7 +539,8 @@ export default function App() {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
     try {
-      await storage.setItem(THEME_KEY, next);
+      if (DEMO_MODE) localStorage.setItem(DEMO_THEME_KEY, next);
+      else await storage.setItem(THEME_KEY, next);
     } catch (e) {
       console.error("No se pudo guardar el tema", e);
     }
@@ -532,7 +557,7 @@ export default function App() {
     if (!authOk) return;
     setLoadError(null);
     try {
-      const value = await storage.getItem(STORAGE_KEY);
+      const value = DEMO_MODE ? localStorage.getItem(DEMO_DATA_KEY) : await storage.getItem(STORAGE_KEY);
       // value === null acá significa "todavía no hay ninguna fila guardada"
       // (por ejemplo la primera vez que se usa la app) — eso SÍ es un caso
       // legítimo de "vacío". Si storage.getItem falla de verdad (red, DNS,
@@ -541,6 +566,10 @@ export default function App() {
       if (value) {
         const parsed = JSON.parse(value);
         setData({ ...defaultData, ...parsed });
+      } else if (DEMO_MODE) {
+        const demo = demoInitialData();
+        setData(demo);
+        localStorage.setItem(DEMO_DATA_KEY, JSON.stringify(demo));
       }
       setLoaded(true);
     } catch (e) {
@@ -561,7 +590,8 @@ export default function App() {
     pendingSaveCount.current += 1;
     setData(next);
     try {
-      await storage.setItem(STORAGE_KEY, JSON.stringify(next));
+      if (DEMO_MODE) localStorage.setItem(DEMO_DATA_KEY, JSON.stringify(next));
+      else await storage.setItem(STORAGE_KEY, JSON.stringify(next));
       setSaveError(null);
       return true;
     } catch (e) {
@@ -773,6 +803,10 @@ export default function App() {
       <style>{CSS}</style>
 
       <div className="shell">
+        {DEMO_MODE && <div role="status" style={{ position: "fixed", zIndex: 20, top: 8, left: "50%", transform: "translateX(-50%)", maxWidth: "calc(100vw - 32px)", background: "#fff3cd", color: "#5c4300", border: "1px solid #e8ca76", borderRadius: 10, padding: "8px 14px", fontSize: 13, fontWeight: 600, boxShadow: "0 4px 16px #0003", display: "flex", alignItems: "center", gap: 10 }}>
+          <span>Modo de prueba: datos ficticios, guardados solo en este navegador.</span>
+          <button type="button" onClick={() => { const demo = demoInitialData(); localStorage.setItem(DEMO_DATA_KEY, JSON.stringify(demo)); setData(demo); setTab("resumen"); }} style={{ border: 0, borderRadius: 6, padding: "5px 8px", cursor: "pointer", color: "#5c4300", fontWeight: 700, whiteSpace: "nowrap" }}>Reiniciar prueba</button>
+        </div>}
         <aside className="sidebar">
           <div className="sidebar-brand">
             <img src={LOGO_SRC} alt="Tinsky" className="brand-logo-img" />
@@ -801,7 +835,7 @@ export default function App() {
             <button className="theme-toggle" onClick={toggleTheme} title="Cambiar modo claro/oscuro">
               {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
             </button>
-            <button
+            {!DEMO_MODE && <button
               className="theme-toggle"
               onClick={async () => {
                 const hasPendingChanges =
@@ -815,7 +849,7 @@ export default function App() {
               title="Cerrar sesión"
             >
               <LogOut size={16} />
-            </button>
+            </button>}
           </div>
         </aside>
 
