@@ -5713,4 +5713,194 @@ const CSS = `
 .tinsky-root[data-theme="dark"] .sidebar-item.active { color: #0D1117; }
 .tinsky-root[data-theme="dark"] .btn-accent,
 .tinsky-root[data-theme="dark"] .btn-mini { color: #0D1117; }
+
+/* TINSKY MANAGER 2.0 — identidad visual atrevida, sin tocar la lógica del negocio */
+.tinsky-root {
+  --bg: #FFF5E9;
+  --paper: #FFFFFF;
+  --ink: #17213A;
+  --ink-soft: #59627A;
+  --line: #E9DCCB;
+  --accent: #F04438;
+  --accent-soft: #FFE1D8;
+  --teal: #087E8B;
+  --teal-soft: #D5F3F0;
+  --violet: #6039D2;
+  --violet-soft: #EAE2FF;
+  --success: #16834A;
+  --success-soft: #DDF5E6;
+  --warning: #B86A00;
+  --warning-soft: #FFF0C2;
+  --danger: #D92D45;
+  --danger-soft: #FFE0E5;
+  --radius: 18px;
+  --shadow: 0 3px 0 rgba(23,33,58,.07), 0 12px 28px rgba(23,33,58,.07);
+  background:
+    radial-gradient(ellipse at 88% 0%, rgba(255,196,61,.19), transparent 34%),
+    radial-gradient(ellipse at 0% 35%, rgba(8,126,139,.08), transparent 30%),
+    var(--bg);
+  font-family: 'IBM Plex Sans', sans-serif;
+}
+.tinsky-root[data-theme="dark"] {
+  --bg: #11172A;
+  --paper: #1B2440;
+  --ink: #F7F4EF;
+  --ink-soft: #B4BCD0;
+  --line: #35405D;
+  --accent: #FF5A4F;
+  --accent-soft: #492A39;
+  --teal: #43D6C5;
+  --teal-soft: #173C49;
+  --violet: #A68BFF;
+  --violet-soft: #302B59;
+  --success: #5CE09A;
+  --success-soft: #173D32;
+  --warning: #FFD166;
+  --warning-soft: #473A20;
+  --danger: #FF7185;
+  --danger-soft: #492A39;
+  --shadow: 0 4px 0 rgba(0,0,0,.16), 0 14px 32px rgba(0,0,0,.22);
+  background:
+    radial-gradient(ellipse at 90% 0%, rgba(255,90,79,.12), transparent 34%),
+    radial-gradient(ellipse at 0% 35%, rgba(67,214,197,.08), transparent 30%),
+    var(--bg);
+}
+.tinsky-root .sidebar {
+  background: #17213A;
+  color: #FFF9F0;
+  border-right: 0;
+  padding: 22px 15px;
+  gap: 22px;
+}
+.tinsky-root .sidebar-brand p { color: #C6CEE0; }
+.tinsky-root .sidebar-item {
+  color: #C6CEE0;
+  border-radius: 13px;
+  font-weight: 600;
+  padding: 11px 12px;
+  transition: background .18s ease, transform .18s ease, color .18s ease;
+}
+.tinsky-root .sidebar-item:hover {
+  background: rgba(255,255,255,.10);
+  color: white;
+  transform: translateX(2px);
+}
+.tinsky-root .sidebar-item.active {
+  color: #17213A;
+  background: #FFD166;
+  box-shadow: 0 4px 0 rgba(0,0,0,.14);
+}
+.tinsky-root .sidebar-footer .theme-toggle {
+  background: rgba(255,255,255,.09);
+  border-color: rgba(255,255,255,.18);
+  color: white;
+}
+.tinsky-root .main-area { min-height: 100vh; }
+.tinsky-root .topbar {
+  padding: 22px 30px;
+  background: rgba(255,255,255,.58);
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+}
+.tinsky-root[data-theme="dark"] .topbar { background: rgba(27,36,64,.76); }
+.tinsky-root .topbar h2 {
+  font-size: clamp(21px, 2vw, 27px);
+  font-weight: 700;
+  letter-spacing: -.8px;
+}
+.tinsky-root .content { padding: 28px 30px 44px; }
+.tinsky-root .section-head h2 {
+  font-size: clamp(22px, 2vw, 28px);
+  letter-spacing: -.8px;
+  font-weight: 700;
+}
+.tinsky-root .panel,
+.tinsky-root .stat-card,
+.tinsky-root .row-card,
+.tinsky-root .product-card,
+.tinsky-root .spool-card,
+.tinsky-root .accordion,
+.tinsky-root .form-card,
+.tinsky-root .hero-cell {
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  border-color: var(--line);
+}
+.tinsky-root .stat-card {
+  border-top: 5px solid var(--accent);
+  padding: 19px;
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+.tinsky-root .stat-card:nth-child(2n) { border-top-color: var(--teal); }
+.tinsky-root .stat-card:nth-child(3n) { border-top-color: var(--violet); }
+.tinsky-root .stat-card:hover,
+.tinsky-root .product-card:hover,
+.tinsky-root .row-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 0 rgba(23,33,58,.07), 0 18px 34px rgba(23,33,58,.11);
+}
+.tinsky-root .stat-value { font-size: clamp(23px, 2vw, 29px); letter-spacing: -.8px; }
+.tinsky-root .stat-label { letter-spacing: .8px; font-weight: 700; }
+.tinsky-root .btn-accent {
+  background: var(--accent);
+  border-radius: 12px;
+  padding: 11px 17px;
+  box-shadow: 0 4px 0 #B92F2A, 0 8px 18px rgba(240,68,56,.18);
+  font-weight: 700;
+}
+.tinsky-root .btn-accent:hover { filter: saturate(1.12) brightness(1.04); transform: translateY(-1px); }
+.tinsky-root .btn-mini {
+  background: var(--violet);
+  border-radius: 10px;
+  font-weight: 700;
+}
+.tinsky-root .form-card { border-left: 5px solid var(--accent); }
+.tinsky-root input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
+.tinsky-root select:focus,
+.tinsky-root textarea:focus {
+  outline: 3px solid color-mix(in srgb, var(--teal) 24%, transparent);
+  border-color: var(--teal);
+}
+.tinsky-root .badge,
+.tinsky-root .badge-select { font-weight: 700; }
+.tinsky-root .product-photo { border-radius: 14px; }
+.tinsky-root .hero-cell.main {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+.tinsky-root .hero-cell.main span,
+.tinsky-root .hero-cell.main strong { color: white; }
+.tinsky-root .sync-status { border-radius: 0; }
+.tinsky-root button { -webkit-tap-highlight-color: transparent; }
+.tinsky-root button:focus-visible,
+.tinsky-root a:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 3px;
+}
+@media (max-width: 860px) {
+  .tinsky-root .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    overflow: hidden;
+    box-shadow: 0 5px 18px rgba(0,0,0,.13);
+  }
+  .tinsky-root .sidebar-nav { scrollbar-width: thin; }
+  .tinsky-root .sidebar-item.active { transform: none; }
+  .tinsky-root .content { padding: 20px 16px 34px; }
+  .tinsky-root .topbar { padding: 16px; }
+}
+@media (max-width: 560px) {
+  .tinsky-root .sidebar { gap: 7px; padding: 8px; }
+  .tinsky-root .brand-logo-img { width: 36px; height: 36px; }
+  .tinsky-root .sidebar-item { padding: 7px 9px; font-size: 10px; }
+  .tinsky-root .sidebar-footer { gap: 4px; padding: 0; }
+  .tinsky-root .theme-toggle { width: 32px; height: 32px; }
+  .tinsky-root .cards-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
+  .tinsky-root .stat-card { padding: 12px; gap: 7px; }
+  .tinsky-root .stat-value { font-size: 20px; }
+  .tinsky-root .row-card { align-items: flex-start; flex-direction: column; }
+  .tinsky-root .row-side { justify-content: flex-start; }
+}
 `;
