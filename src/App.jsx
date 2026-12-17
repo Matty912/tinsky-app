@@ -600,7 +600,25 @@ export default function App() {
   const updateConfig = (patch) => persist({ ...data, config: { ...(data.config || {}), ...patch } });
   const updateCalculadoraState = (patch) => persist({ ...data, calculadoraState: { ...(data.calculadoraState || {}), ...patch } });
 
-  const addProduct = (item) => persist({ ...data, products: [...data.products, { id: uid(), ...item }] });
+  const addProduct = (item) => {
+    const id = uid();
+    const nombreNormalizado = (value) => String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+    const nombre = item.nombre || "Producto sin nombre";
+    const productosActivos = new Set((data.products || []).map((product) => product.id));
+    const ventas = (data.ventas || []).map((venta) => {
+      const nombreCoincide = nombreNormalizado(venta.nombre) === nombreNormalizado(nombre);
+      const yaAsociada = productosActivos.has(venta.refId);
+      return venta.tipo === "producto" && nombreCoincide && !yaAsociada
+        ? { ...venta, refId: id }
+        : venta;
+    });
+    persist({ ...data, products: [...(data.products || []), { id, ...item, nombre }], ventas });
+  };
   const updateProduct = (id, patch) => persist({ ...data, products: data.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
   const updateSharedCosts = ({ stockPrices = {}, materiales: materialesActualizados, precioKwh }) => {
     const materiales = materialesActualizados ?? data.costosCompartidos?.materiales ?? [];
