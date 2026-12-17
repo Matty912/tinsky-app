@@ -316,6 +316,8 @@ const defaultData = {
   ventas: [],
   presupuestos: [],
   consumos: [],
+  impresoras: [],
+  costosCompartidos: { materiales: [], precioKwh: 120 },
   config: { horasImpresionDiarias: 4, multiplicadorValorNegocio: 2.5 },
   calculadoraState: {
     open: { material: true, electricidad: true, amortizacion: false, extras: false, margen: true },
@@ -335,6 +337,7 @@ const defaultData = {
     valorHora: 1000,
     horasTrabajoPersonal: 0.5,
     precioImpresora: 450000,
+    nombreImpresora: "Creality Hi Combo",
     vidaUtilHoras: 5000,
     mantenimientoMes: 5000,
     horasUsoMensual: 60,
@@ -378,7 +381,7 @@ function LoginGate({ theme, onLogin }) {
   };
 
   return (
-    <div className="tinsky-root" data-theme={theme}>
+    <div className="tinsky-root" data-theme="dark">
       <link rel="stylesheet" href={FONTS_LINK} />
       <style>{CSS}</style>
       <div className="login-wrap">
@@ -504,7 +507,7 @@ export default function App() {
     (async () => {
       try {
         const value = await storage.getItem(THEME_KEY);
-        if (value) setTheme(value);
+        setTheme("dark");
       } catch (e) {
         // sin preferencia guardada, se queda en "dark"
       }
@@ -522,7 +525,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    const color = theme === "dark" ? "#0D1117" : "#F3F5F9";
+    const color = "#0D1117";
     document.documentElement.style.background = color;
     document.body.style.background = color;
     document.body.style.margin = "0";
@@ -599,6 +602,51 @@ export default function App() {
 
   const addProduct = (item) => persist({ ...data, products: [...data.products, { id: uid(), ...item }] });
   const updateProduct = (id, patch) => persist({ ...data, products: data.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
+  const updateSharedCosts = ({ stockPrices = {}, materiales = data.costosCompartidos?.materiales || [], precioKwh }) => {
+    const nuevoPrecioKwh = Number(precioKwh) || 0;
+    const stock = data.stock.map((item) => {
+      const sharedItem = materiales.find((material) => material.id === item.id);
+      if (sharedItem) return { ...item, marca: sharedItem.marca || item.marca, material: sharedItem.material || item.material, precioKg: Number(sharedItem.precioKg) || 0 };
+      return Object.prototype.hasOwnProperty.call(stockPrices, item.id) ? { ...item, precioKg: Number(stockPrices[item.id]) || 0 } : item;
+    });
+    const products = data.products.map((product) => {
+      const detalle = product.costosDetalle;
+      if (!detalle) {
+        const previousFilament = [...data.stock, ...(data.costosCompartidos?.materiales || [])].find((item) => item.id === product.filamentoId);
+        const nextFilament = [...stock, ...materiales].find((item) => item.id === product.filamentoId);
+        if (!previousFilament || !nextFilament || !Number(product.pesoGramos)) return product;
+        const desperdicio = Number(product.desperdicio) || 0;
+        const deltaMaterial = (Number(product.pesoGramos) / 1000) * (Number(nextFilament.precioKg) - Number(previousFilament.precioKg)) * (1 + desperdicio / 100);
+        const horas = Number(product.tiempoImpresionHoras) || 0;
+        const potencia = Number(data.calculadoraState?.potenciaW) || 0;
+        const precioAnteriorKwh = Number(data.costosCompartidos?.precioKwh ?? data.calculadoraState?.precioKwh) || 0;
+        const deltaLuz = horas * potencia / 1000 * (nuevoPrecioKwh - precioAnteriorKwh);
+        const costo = Math.max(0, (Number(product.costo) || 0) + deltaMaterial + deltaLuz);
+        const factorPrecio = Number(product.costo) > 0 ? (Number(product.precioUnitario) || 0) / Number(product.costo) : 1;
+        return { ...product, costo: Math.round(costo), precioUnitario: Math.round(costo * factorPrecio) };
+      }
+      const stockItem = stock.find((item) => item.id === detalle.stockId) || materiales.find((item) => item.id === detalle.stockId);
+      const precioKg = stockItem ? Number(stockItem.precioKg) || 0 : Number(detalle.precioKg) || 0;
+      const nuevoMaterial = (Number(detalle.pesoGramos) || 0) / 1000 * precioKg * (1 + (Number(detalle.desperdicio) || 0) / 100);
+      const nuevoElectricidad = (Number(detalle.tiempoHoras) || 0) * (Number(detalle.potenciaW) || 0) / 1000 * (nuevoPrecioKwh);
+      const costo = nuevoMaterial + nuevoElectricidad + (Number(detalle.amortizacion) || 0) + (Number(detalle.manoObra) || 0) + (Number(detalle.extras) || 0);
+      const factorPrecio = Number(product.costo) > 0 ? (Number(product.precioUnitario) || 0) / Number(product.costo) : 1;
+      return {
+        ...product,
+        costo: Math.round(costo),
+        precioUnitario: Math.round(costo * factorPrecio),
+        costosDetalle: { ...detalle, precioKg, precioKwh: nuevoPrecioKwh },
+      };
+    });
+    return persist({
+      ...data,
+      stock,
+      products,
+      calculadoraState: { ...data.calculadoraState, precioKwh: nuevoPrecioKwh },
+      costosCompartidos: { ...(data.costosCompartidos || {}), materiales, precioKwh: nuevoPrecioKwh },
+    });
+  };
+
   const updateProducts = (patches) => persist({
     ...data,
     products: data.products.map((product) => ({ ...product, ...(patches[product.id] || {}) })),
@@ -629,12 +677,19 @@ export default function App() {
   });
   const deleteIdea = (id) => persist({ ...data, ideas: (data.ideas || []).filter((idea) => idea.id !== id) });
 
-  const addVenta = (item) => persist({ ...data, ventas: [...data.ventas, { id: uid(), fecha: item.fecha || todayISO(), ...item, hora: nowHHMM() }] });
-  const registrarCobroPedido = (id, patch, venta) => persist({
-    ...data,
-    orders: data.orders.map((o) => o.id === id ? { ...o, ...patch } : o),
-    ventas: [...data.ventas, { id: uid(), fecha: todayISO(), ...venta, hora: nowHHMM() }],
-  });
+  const addVenta = (item) => {
+    const impresoras = aplicarAmortizacion(data, item.amortizacion);
+    return persist({ ...data, ...(impresoras ? { impresoras } : {}), ventas: [...data.ventas, { id: uid(), fecha: item.fecha || todayISO(), ...item, hora: nowHHMM() }] });
+  };
+  const registrarCobroPedido = (id, patch, venta) => {
+    const impresoras = aplicarAmortizacion(data, venta.amortizacion);
+    return persist({
+      ...data,
+      ...(impresoras ? { impresoras } : {}),
+      orders: data.orders.map((o) => o.id === id ? { ...o, ...patch } : o),
+      ventas: [...data.ventas, { id: uid(), fecha: todayISO(), ...venta, hora: nowHHMM() }],
+    });
+  };
   const updateVenta = (id, patch) => persist({ ...data, ventas: data.ventas.map((v) => (v.id === id ? { ...v, ...patch } : v)) });
   const deleteVenta = (id) => persist({ ...data, ventas: data.ventas.filter((v) => v.id !== id) });
 
@@ -711,14 +766,10 @@ export default function App() {
     { k: "resumen", label: "Resumen", icon: LayoutDashboard },
     { k: "asistente", label: "Asistente", icon: MessageCircle },
     { k: "pedidos", label: "Pedidos", icon: Package },
-    { k: "stock", label: "Stock", icon: Layers },
     { k: "productos", label: "Productos", icon: Tags },
     { k: "ventas", label: "Ventas", icon: Receipt },
     { k: "estadisticas", label: "Estadísticas", icon: BarChart3 },
     { k: "feria", label: "Planificador de Feria", icon: PartyPopper },
-    { k: "calendario", label: "Calendario", icon: CalendarDays },
-    { k: "presupuestos", label: "Presupuestos", icon: FileText },
-    { k: "compras", label: "Compras", icon: ShoppingCart },
     { k: "calculadora", label: "Calculadora", icon: Calculator },
     { k: "disenador3d", label: "Diseñador 3D", icon: Wand2 },
     { k: "ideas", label: "Ideas", icon: Lightbulb },
@@ -727,7 +778,7 @@ export default function App() {
   ];
 
   if (!authReady) {
-    return <div className="tinsky-root" data-theme={theme}><div className="login-wrap"><p className="login-sub">Verificando sesión…</p></div></div>;
+    return <div className="tinsky-root" data-theme="dark"><div className="login-wrap"><p className="login-sub">Verificando sesión…</p></div></div>;
   }
 
   if (!authOk) {
@@ -745,7 +796,7 @@ export default function App() {
 
   if (loadError) {
     return (
-      <div className="tinsky-root" data-theme={theme}>
+      <div className="tinsky-root" data-theme="dark">
         <link rel="stylesheet" href={FONTS_LINK} />
         <style>{CSS}</style>
         <div className="login-wrap">
@@ -768,7 +819,7 @@ export default function App() {
   }
 
   return (
-    <div className="tinsky-root" data-theme={theme}>
+    <div className="tinsky-root" data-theme="dark">
       <link rel="stylesheet" href={FONTS_LINK} />
       <style>{CSS}</style>
 
@@ -797,9 +848,6 @@ export default function App() {
           <div className="sidebar-footer">
             <button className="theme-toggle" onClick={exportBackup} title="Descargar backup (.json)">
               <Download size={16} />
-            </button>
-            <button className="theme-toggle" onClick={toggleTheme} title="Cambiar modo claro/oscuro">
-              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
             </button>
             <button
               className="theme-toggle"
@@ -860,7 +908,7 @@ export default function App() {
             ) : tab === "stock" ? (
               <Stock data={data} addStock={addStock} updateStock={updateStock} deleteStock={deleteStock} registrarConsumoLog={registrarConsumoLog} />
             ) : tab === "productos" ? (
-              <Productos data={data} addProduct={addProduct} updateProduct={updateProduct} deleteProduct={deleteProduct} addVenta={addVenta} />
+              <Productos data={data} addProduct={addProduct} updateProduct={updateProduct} deleteProduct={deleteProduct} addVenta={addVenta} updateSharedCosts={updateSharedCosts} />
             ) : tab === "ventas" ? (
               <Ventas data={data} deleteVenta={deleteVenta} updateVenta={updateVenta} />
             ) : tab === "estadisticas" ? (
@@ -882,7 +930,7 @@ export default function App() {
             ) : tab === "ejecutivo" ? (
               <DashboardEjecutivo data={data} updateConfig={updateConfig} onNavigate={setTab} />
             ) : (
-              <Calculadora stock={data.stock} purchases={data.purchases} addProduct={addProduct} addOrder={addOrder} calc={data.calculadoraState} updateCalc={updateCalculadoraState} />
+              <Calculadora stock={[...data.stock, ...(data.costosCompartidos?.materiales || []).filter((material) => !data.stock.some((item) => item.id === material.id))]} purchases={data.purchases} addProduct={addProduct} addOrder={addOrder} calc={data.calculadoraState} updateCalc={updateCalculadoraState} />
             )}
           </main>
         </div>
@@ -946,23 +994,113 @@ function ProduccionCard({ data }) {
   );
 }
 
+function impresorasActuales(data) {
+  if (Array.isArray(data.impresoras) && data.impresoras.length) return data.impresoras;
+  const amortizadoPrevio = (data.ventas || []).reduce((sum, venta) => sum + (Number(venta.amortizacion) || 0), 0);
+  return [{
+    id: "impresora-principal",
+    nombre: data.calculadoraState?.nombreImpresora || "Creality Hi Combo",
+    objetivo: Number(data.calculadoraState?.precioImpresora) || 450000,
+    acumulado: amortizadoPrevio,
+    fechaInicio: data.amortizacionInicio || todayISO(),
+  }];
+}
+
+function aplicarAmortizacion(data, aporte) {
+  let restante = Math.max(0, Number(aporte) || 0);
+  if (!restante) return Array.isArray(data.impresoras) ? data.impresoras : undefined;
+  return impresorasActuales(data).map((impresora) => {
+    const objetivo = Math.max(0, Number(impresora.objetivo) || 0);
+    const actual = Math.max(0, Number(impresora.acumulado) || 0);
+    if (!restante || impresora.fechaAmortizada || actual >= objetivo || objetivo <= 0) return impresora;
+    const suma = Math.min(restante, objetivo - actual);
+    restante -= suma;
+    const acumulado = actual + suma;
+    return {
+      ...impresora,
+      acumulado,
+      fechaAmortizada: acumulado >= objetivo ? todayISO() : null,
+      fechaInicio: impresora.fechaInicio || todayISO(),
+    };
+  });
+}
+
+function PrinterAmortization({ data, onSave }) {
+  const [nombre, setNombre] = useState("");
+  const [objetivo, setObjetivo] = useState("");
+  const impresoras = impresorasActuales(data);
+  const cambiar = (id, patch) => onSave(impresoras.map((item) => item.id === id ? { ...item, ...patch } : item));
+  const agregar = () => {
+    if (!nombre.trim() || Number(objetivo) <= 0) return;
+    onSave([...impresoras, { id: uid(), nombre: nombre.trim(), objetivo: Number(objetivo), acumulado: 0, fechaInicio: todayISO(), fechaAmortizada: null }]);
+    setNombre("");
+    setObjetivo("");
+  };
+  const activas = impresoras.filter((item) => !item.fechaAmortizada && Number(item.acumulado) < Number(item.objetivo));
+  const completas = impresoras.filter((item) => item.fechaAmortizada || Number(item.acumulado) >= Number(item.objetivo));
+  return (
+    <div className="panel printer-amortization">
+      <h3>Amortización de impresoras</h3>
+      {activas.map((item) => {
+        const porcentaje = item.objetivo > 0 ? Math.min(100, Math.round((Number(item.acumulado) || 0) / Number(item.objetivo) * 100)) : 0;
+        return (
+          <div className="printer-progress" key={item.id}>
+            <div className="printer-progress-head">
+              <input aria-label="Nombre de la impresora" value={item.nombre} onChange={(e) => cambiar(item.id, { nombre: e.target.value })} />
+              <label className="printer-target">Meta <input type="number" min="1" value={item.objetivo} onChange={(e) => cambiar(item.id, { objetivo: Number(e.target.value) || 0 })} /></label>
+            </div>
+            <div className="printer-progress-track"><div className="printer-progress-fill" style={{ width: `${porcentaje}%` }} /></div>
+            <div className="printer-progress-meta"><span>{formatARS(item.acumulado)} amortizados</span><strong>{porcentaje}%</strong><span>{formatARS(item.objetivo)}</span></div>
+          </div>
+        );
+      })}
+      {completas.length > 0 && (
+        <div className="printer-completed-list">
+          {completas.map((item) => {
+            const inicio = new Date((item.fechaInicio || todayISO()) + "T00:00:00");
+            const fin = new Date((item.fechaAmortizada || todayISO()) + "T00:00:00");
+            const dias = Math.max(1, Math.round((fin - inicio) / 86400000));
+            return <div className="printer-completed" key={item.id}><strong>{item.nombre}</strong><span>Amortizada en {dias} días</span><b>{formatARS(item.objetivo)}</b></div>;
+          })}
+        </div>
+      )}
+      <div className="printer-add-row">
+        <input placeholder="Nombre de la impresora" value={nombre} onChange={(e) => setNombre(e.target.value)} />
+        <input type="number" min="1" placeholder="Meta de amortización" value={objetivo} onChange={(e) => setObjetivo(e.target.value)} />
+        <button type="button" className="btn-secondary" onClick={agregar}><Plus size={14} /> Añadir impresora</button>
+      </div>
+      <p className="hint">Cada venta suma su parte de amortización a la primera impresora pendiente.</p>
+    </div>
+  );
+}
+
 function Resumen({ data }) {
-  const pedidosActivos = data.orders.filter((o) => o.estado !== "entregado").length;
-  const alertasStock = data.stock.filter((s) => Number(s.pesoRestante) <= Number(s.alertaMinimo || 0));
   const hoy = new Date();
   const mesActual = hoy.toISOString().slice(0, 7);
-  const anioActual = hoy.getFullYear().toString();
   const ventas = data.ventas || [];
 
   const ventasMes = ventas.filter((v) => (v.fecha || "").slice(0, 7) === mesActual);
-  const ventasAnio = ventas.filter((v) => (v.fecha || "").slice(0, 4) === anioActual);
   const ingresosMes = ventasMes.reduce((acc, v) => acc + (Number(v.monto) || 0), 0);
   const costoMes = ventasMes.reduce((acc, v) => acc + (Number(v.costo) || 0), 0);
   const gananciaMes = ingresosMes - costoMes;
-  const ingresosAnio = ventasAnio.reduce((acc, v) => acc + (Number(v.monto) || 0), 0);
-  const costoAnio = ventasAnio.reduce((acc, v) => acc + (Number(v.costo) || 0), 0);
-  const gananciaAnio = ingresosAnio - costoAnio;
 
+  const weeklyData = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const rows = [];
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const day = new Date(today);
+      day.setDate(today.getDate() - offset);
+      const key = [day.getFullYear(), String(day.getMonth() + 1).padStart(2, "0"), String(day.getDate()).padStart(2, "0")].join("-");
+      const daySales = ventas.filter((v) => (v.fecha || "").slice(0, 10) === key);
+      rows.push({
+        dia: day.toLocaleDateString("es-AR", { weekday: "short" }).replace(".", ""),
+        Ventas: daySales.reduce((total, v) => total + (Number(v.monto) || 0), 0),
+        hoy: offset === 0,
+      });
+    }
+    return rows;
+  }, [ventas]);
   const chartData = useMemo(() => {
     if (ventas.length === 0 && (data.purchases || []).length === 0) return [];
     const fechas = [
@@ -997,34 +1135,29 @@ function Resumen({ data }) {
   return (
     <div className="resumen">
       <ProduccionCard data={data} />
+      <PrinterAmortization data={data} onSave={(impresoras) => persist({ ...data, impresoras })} />
 
       <div className="cards-grid">
-        <StatCard label="Pedidos activos" value={pedidosActivos} icon={Package} tone="accent" />
-        <StatCard label="Ingresos del mes" value={formatARS(ingresosMes)} icon={CheckCircle2} tone="success" mono />
-        <StatCard label="Ganancia del mes" value={formatARS(gananciaMes)} icon={TrendingUp} tone="teal" mono />
-        <StatCard label="Alertas de stock" value={alertasStock.length} icon={AlertTriangle} tone={alertasStock.length ? "danger" : "success"} />
+        <StatCard label="Total facturado · mes" value={formatARS(ingresosMes)} icon={CheckCircle2} tone="success" mono />
+        <StatCard label="Total costo · mes" value={formatARS(costoMes)} icon={Wallet} tone="accent" mono />
+        <StatCard label="Total ganancia · mes" value={formatARS(gananciaMes)} icon={TrendingUp} tone="teal" mono />
+        <StatCard label="Porcentaje de ganancia" value={`${ingresosMes > 0 ? Math.round((gananciaMes / ingresosMes) * 100) : 0}%`} icon={TrendingUp} tone="teal" />
       </div>
 
       <div className="panel">
-        <h3>Balance de ventas</h3>
-        <div className="balance-grid">
-          <div className="balance-cell">
-            <span>Costo del mes</span>
-            <strong className="mono">{formatARS(costoMes)}</strong>
-          </div>
-          <div className="balance-cell up">
-            <span>Ganancia del mes</span>
-            <strong className="mono">{formatARS(gananciaMes)}</strong>
-          </div>
-          <div className="balance-cell">
-            <span>Costo del año</span>
-            <strong className="mono">{formatARS(costoAnio)}</strong>
-          </div>
-          <div className="balance-cell up">
-            <span>Ganancia del año</span>
-            <strong className="mono">{formatARS(gananciaAnio)}</strong>
-          </div>
+        <h3>Ventas de los últimos 7 días</h3>
+        <div style={{ width: "100%", height: 220 }}>
+          <ResponsiveContainer>
+            <BarChart data={weeklyData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
+              <XAxis dataKey="dia" stroke="var(--ink-soft)" fontSize={11} />
+              <YAxis stroke="var(--ink-soft)" fontSize={11} width={64} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
+              <Tooltip formatter={(v) => formatARS(v)} contentStyle={{ background: "var(--paper)", border: "1px solid var(--line)", borderRadius: 8, color: "var(--ink)" }} />
+              <Bar dataKey="Ventas" fill="var(--accent)" radius={[6, 6, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
         </div>
+        <p className="hint">Hoy es el último día de la barra.</p>
       </div>
 
       <div className="resumen-split">
@@ -1074,19 +1207,6 @@ function Resumen({ data }) {
         </div>
       </div>
 
-      {alertasStock.length > 0 && (
-        <div className="panel">
-          <h3>Stock bajo mínimo</h3>
-          <ul className="alert-list">
-            {alertasStock.map((s) => (
-              <li key={s.id}>
-                <AlertTriangle size={14} />
-                {s.material} {s.color} ({s.marca}) — quedan {s.pesoRestante}g de {s.alertaMinimo}g mínimo
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </div>
   );
 }
@@ -1978,6 +2098,7 @@ function Pedidos({ data, addOrder, updateOrder, deleteOrder, registrarCobroPedid
       medioPago: pago.medioPago,
       monto,
       costo: costoDelPago,
+      amortizacion: totalOrden > 0 ? (Number(o.amortizacionEstimado) || 0) * monto / totalOrden : 0,
     });
     setPagandoId(null);
     setPago({ medioPago: MEDIOS_PAGO[0], monto: "", costo: "" });
@@ -1987,12 +2108,7 @@ function Pedidos({ data, addOrder, updateOrder, deleteOrder, registrarCobroPedid
 
   return (
     <div className="section">
-      <div className="section-head">
-        <h2>Pedidos</h2>
-        <button className="btn-accent" onClick={() => setShowForm((s) => !s)}>
-          <Plus size={16} /> Nuevo pedido
-        </button>
-      </div>
+      <div className="section-head"><h2>Pedidos</h2></div>
 
       {showForm && (
         <form className="form-card" onSubmit={submit}>
@@ -2724,13 +2840,18 @@ function Presupuestos({ data, addPresupuesto, deletePresupuesto, aceptarPresupue
 }
 
 // ============================= PRODUCTOS =============================
-function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta }) {
-  const emptyForm = { nombre: "", costo: "", precioUnitario: "", notas: "", foto: "", archivo3mf: null, categoria: "", tiempoImpresionHoras: "", pesoGramos: "", mayoristaTiers: defaultTiers() };
+function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta, updateSharedCosts }) {
+  const emptyForm = { nombre: "", costo: "", precioUnitario: "", notas: "", foto: "", archivo3mf: null, categoria: "", tiempoImpresionHoras: "", pesoGramos: "", filamentoId: "", costosDetalle: null, amortizacionPorUnidad: 0, mayoristaTiers: defaultTiers() };
   const [form, setForm] = useState(emptyForm);
   const formRef = useRef(null);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [orden, setOrden] = useState("publicacion");
+  const [columnas, setColumnas] = useState(4);
+  const [costosAbiertos, setCostosAbiertos] = useState(false);
+  const [materialesCompartidos, setMaterialesCompartidos] = useState(data.costosCompartidos?.materiales || (data.stock || []).map((item) => ({ id: item.id, marca: item.marca || "", material: item.material || "PLA", precioKg: item.precioKg || 0 })));
+  const [nuevoMaterial, setNuevoMaterial] = useState({ marca: "", material: "PLA", precioKg: "" });
+  const [precioKwhCompartido, setPrecioKwhCompartido] = useState(data.costosCompartidos?.precioKwh ?? data.calculadoraState?.precioKwh ?? 120);
   const [vendiendoId, setVendiendoId] = useState(null);
   const [venta, setVenta] = useState({ cantidad: 1, medioPago: MEDIOS_PAGO[0], precioVenta: "" });
   const [arrastrandoFoto, setArrastrandoFoto] = useState(false);
@@ -2919,6 +3040,9 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta })
       categoria: p.categoria || "",
       tiempoImpresionHoras: p.tiempoImpresionHoras || "",
       pesoGramos: p.pesoGramos || "",
+      filamentoId: p.filamentoId || p.costosDetalle?.stockId || "",
+      costosDetalle: p.costosDetalle || null,
+      amortizacionPorUnidad: p.amortizacionPorUnidad || 0,
       mayoristaTiers: p.mayoristaTiers && p.mayoristaTiers.length ? p.mayoristaTiers : defaultTiers(),
     });
     setArchivo3mfOriginal(p.archivo3mf?.path || null);
@@ -2995,9 +3119,10 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta })
       medioPago: venta.medioPago,
       monto: precio * cant,
       costo: (Number(p.costo) || 0) * cant,
+      amortizacion: (Number(p.amortizacionPorUnidad) || 0) * cant,
     });
     setVendiendoId(null);
-    setVenta({ cantidad: 1, medioPago: MEDIOS_PAGO[0], precioVenta: "" });
+    setVenta({ cantidad: 1, medioPago: MEDIOS_PAGO[0], precioVenta: String(unit) });
   };
 
   const sortedProducts = useMemo(() => {
@@ -3013,6 +3138,7 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta })
       <div className="section-head">
         <h2>Catálogo de productos</h2>
         <div className="section-head-actions">
+          <button type="button" className="btn-secondary" onClick={() => { setMaterialesCompartidos(data.costosCompartidos?.materiales || (data.stock || []).map((item) => ({ id: item.id, marca: item.marca || "", material: item.material || "PLA", precioKg: item.precioKg || 0 }))); setPrecioKwhCompartido(data.costosCompartidos?.precioKwh ?? data.calculadoraState?.precioKwh ?? 120); setCostosAbiertos(true); }}><Zap size={14} /> Costos compartidos</button>
           <select className="order-select" value={orden} onChange={(e) => setOrden(e.target.value)}>
             <option value="publicacion">Orden de publicación</option>
             <option value="alfabetico">Alfabético</option>
@@ -3142,6 +3268,15 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta })
               Peso x unidad, en gramos (opcional)
               <input type="number" min="0" value={form.pesoGramos} onChange={(e) => setForm({ ...form, pesoGramos: e.target.value })} placeholder="Ej: 25" />
             </label>
+            <label>
+              Filamento compartido
+              <select value={form.filamentoId || ""} onChange={(e) => setForm({ ...form, filamentoId: e.target.value })}>
+                <option value="">Sin vincular</option>
+                {[...(data.stock || []), ...(data.costosCompartidos?.materiales || [])].map((material) => (
+                  <option key={material.id} value={material.id}>{material.marca ? material.marca + " · " : ""}{material.material} · {formatARS(material.precioKg)}/kg</option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <div className="tiers-editor">
@@ -3187,7 +3322,12 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta })
         </form>
       )}
 
-      <div className="product-grid">
+      <div className="product-grid-controls">
+        <label>Tamaño de vista · {Math.round(130 - columnas * 10)}% · {columnas} por fila
+          <input type="range" min="3" max="6" step="1" value={columnas} onChange={(e) => setColumnas(Number(e.target.value))} />
+        </label>
+      </div>
+      <div className="product-grid" style={{ gridTemplateColumns: `repeat(${columnas}, minmax(0, 1fr))` }}>
         {sortedProducts.length === 0 && <p className="empty-note">Todavía no cargaste productos en el catálogo.</p>}
         {sortedProducts.map((p, idx) => {
           const costo = Number(p.costo) || 0;
@@ -3253,18 +3393,46 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta })
                   </label>
                   <div className="form-actions">
                     <button type="button" className="btn-secondary" onClick={() => setVendiendoId(null)}>Cancelar</button>
-                    <button type="button" className="btn-accent" onClick={() => confirmarVenta(p)}>Registrar venta</button>
+                    <button type="button" className="btn-accent" onClick={() => confirmarVenta(p)}>Vendí</button>
                   </div>
                 </div>
               ) : (
                 <button className="btn-mini full-width" onClick={() => { setVendiendoId(p.id); setVenta({ cantidad: 1, medioPago: MEDIOS_PAGO[0], precioVenta: "" }); }}>
-                  <DollarSign size={12} /> Registrar venta
+                  <DollarSign size={12} /> Vendí
                 </button>
               )}
             </div>
           );
         })}
       </div>
+      {costosAbiertos && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setCostosAbiertos(false); }}>
+          <div className="modal-card" role="dialog" aria-modal="true" aria-label="Costos compartidos">
+            <div className="modal-head"><h3>Costos compartidos</h3><button type="button" className="icon-btn" onClick={() => setCostosAbiertos(false)} aria-label="Cerrar"><X size={16} /></button></div>
+            <p className="hint">Actualizá insumos y electricidad; los productos creados desde la calculadora y vinculados a esos costos recalculan costo y precio.</p>
+            <label>Precio de electricidad · ARS/kWh<input type="number" min="0" value={precioKwhCompartido} onChange={(e) => setPrecioKwhCompartido(e.target.value)} /></label>
+            <h4>Filamentos</h4>
+            {materialesCompartidos.map((material) => (
+              <div className="form-row shared-material-row" key={material.id}>
+                <label>Marca<input value={material.marca || ""} onChange={(e) => setMaterialesCompartidos((items) => items.map((item) => item.id === material.id ? { ...item, marca: e.target.value } : item))} /></label>
+                <label>Material<select value={material.material || "PLA"} onChange={(e) => setMaterialesCompartidos((items) => items.map((item) => item.id === material.id ? { ...item, material: e.target.value } : item))}>{MATERIALES.map((tipo) => <option key={tipo}>{tipo}</option>)}</select></label>
+                <label>Precio/kg<input type="number" min="0" value={material.precioKg} onChange={(e) => setMaterialesCompartidos((items) => items.map((item) => item.id === material.id ? { ...item, precioKg: e.target.value } : item))} /></label>
+                <button type="button" className="icon-btn" onClick={() => setMaterialesCompartidos((items) => items.filter((item) => item.id !== material.id))} aria-label="Quitar filamento"><Trash2 size={14} /></button>
+              </div>
+            ))}
+            <div className="form-row shared-material-row">
+              <label>Marca<input value={nuevoMaterial.marca} onChange={(e) => setNuevoMaterial({ ...nuevoMaterial, marca: e.target.value })} placeholder="Marca" /></label>
+              <label>Material<select value={nuevoMaterial.material} onChange={(e) => setNuevoMaterial({ ...nuevoMaterial, material: e.target.value })}>{MATERIALES.map((tipo) => <option key={tipo}>{tipo}</option>)}</select></label>
+              <label>Precio/kg<input type="number" min="0" value={nuevoMaterial.precioKg} onChange={(e) => setNuevoMaterial({ ...nuevoMaterial, precioKg: e.target.value })} placeholder="ARS" /></label>
+              <button type="button" className="icon-btn" onClick={() => { if (!nuevoMaterial.marca.trim() || Number(nuevoMaterial.precioKg) <= 0) return; setMaterialesCompartidos((items) => [...items, { ...nuevoMaterial, id: uid(), marca: nuevoMaterial.marca.trim(), precioKg: Number(nuevoMaterial.precioKg) }]); setNuevoMaterial({ marca: "", material: "PLA", precioKg: "" }); }} aria-label="Agregar filamento"><Plus size={14} /></button>
+            </div>
+            <div className="form-actions">
+              <button type="button" className="btn-secondary" onClick={() => setCostosAbiertos(false)}>Cancelar</button>
+              <button type="button" className="btn-accent" onClick={async () => { await updateSharedCosts({ materiales: materialesCompartidos, precioKwh: Number(precioKwhCompartido) || 0 }); setCostosAbiertos(false); }}>Guardar costos</button>
+            </div>
+          </div>
+        </div>
+      )}
       {fotoAmpliada && (
         <div className="foto-lightbox" role="dialog" aria-modal="true" aria-label={`Foto de ${fotoAmpliada.nombre}`} onClick={() => setFotoAmpliada(null)}>
           <button type="button" className="foto-lightbox-close" onClick={() => setFotoAmpliada(null)} aria-label="Cerrar vista previa"><X size={20} /></button>
@@ -3312,6 +3480,8 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
 
   const [destino, setDestino] = useState(c.destino ?? "producto");
   const [nombreProducto, setNombreProducto] = useState(c.nombreProducto ?? "");
+  const [fotoProducto, setFotoProducto] = useState("");
+  const [nombreImpresora, setNombreImpresora] = useState(c.nombreImpresora ?? "Creality Hi Combo");
   const [cliente, setCliente] = useState(c.cliente ?? "");
   const [cantidad, setCantidad] = useState(c.cantidad ?? 1);
   const [modoVenta, setModoVenta] = useState(c.modoVenta ?? "individual");
@@ -3403,6 +3573,19 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
     });
   };
 
+  useEffect(() => {
+    if (destino !== "producto") return undefined;
+    const pegarImagen = async (event) => {
+      const item = Array.from(event.clipboardData?.items || []).find((entry) => entry.type?.startsWith("image/"));
+      const file = item?.getAsFile();
+      if (!file) return;
+      event.preventDefault();
+      try { setFotoProducto(await compressImage(file, 900, 0.8)); } catch (error) { console.error("No se pudo procesar la imagen pegada", error); }
+    };
+    window.addEventListener("paste", pegarImagen);
+    return () => window.removeEventListener("paste", pegarImagen);
+  }, [destino]);
+
   // Guarda automáticamente el estado de la calculadora para que quede tal
   // cual la dejaste la próxima vez que la abras (con un pequeño debounce
   // para no escribir en cada tecla que se presiona).
@@ -3415,7 +3598,7 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
     const t = setTimeout(() => {
       if (updateCalc) {
         updateCalc({
-          open, destino, nombreProducto, cliente, cantidad, fechaEntrega,
+          open, destino, nombreProducto, nombreImpresora, cliente, cantidad, fechaEntrega,
           modoVenta, piezasPorProducto, selStock, bandejas, precioKg, desperdicio, potenciaW,
           precioKwh, valorHora, horasTrabajoPersonal, precioImpresora,
           vidaUtilHoras, mantenimientoMes, horasUsoMensual, margen, envio, comision,
@@ -3425,7 +3608,7 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
     }, 400);
     return () => clearTimeout(t);
   }, [
-    open, destino, nombreProducto, cliente, cantidad, fechaEntrega,
+    open, destino, nombreProducto, nombreImpresora, cliente, cantidad, fechaEntrega,
     modoVenta, piezasPorProducto, selStock, bandejas, precioKg, desperdicio, potenciaW,
     precioKwh, valorHora, horasTrabajoPersonal, precioImpresora,
     vidaUtilHoras, mantenimientoMes, horasUsoMensual, margen, envio, comision,
@@ -3436,7 +3619,7 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
     if (!selStock) return;
     const s = stock.find((x) => x.id === selStock);
     if (s) setPrecioKg(s.precioKg || 0);
-  }, [selStock]);
+  }, [selStock, stock]);
 
   const cantidadBandejas = bandejas.reduce((sum, item) => sum + Math.max(0, Number(item.cantidad) || 0), 0);
   const unidadesTotales = bandejas.reduce((sum, item) => sum + Math.max(0, Number(item.cantidad) || 0) * Math.max(1, Number(item.unidades) || 1), 0);
@@ -3476,11 +3659,29 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
     if (!addProduct) return;
     addProduct({
       nombre: nombreProducto || "Producto sin nombre",
+      foto: fotoProducto,
       costo: Math.round(costoUnitario),
+      amortizacionPorUnidad: Math.round(costoAmortizacion / Math.max(1, unidadesVenta)),
+      costosDetalle: {
+        stockId: selStock || "",
+        material: stock.find((item) => item.id === selStock)?.material || "",
+        marca: stock.find((item) => item.id === selStock)?.marca || "",
+        pesoGramos: gramosPorVenta,
+        tiempoHoras: horasPorVenta,
+        potenciaW: Number(potenciaW) || 0,
+        desperdicio: Number(desperdicio) || 0,
+        precioKg: Number(precioKg) || 0,
+        precioKwh: Number(precioKwh) || 0,
+        amortizacion: costoAmortizacion / Math.max(1, unidadesVenta),
+        manoObra: costoManoObra / Math.max(1, unidadesVenta),
+        extras: costoExtras / Math.max(1, unidadesVenta),
+      },
       precioUnitario: Math.round(recomendado),
       tiempoImpresionHoras: Math.round(horasPorVenta * 100) / 100,
       pesoGramos: Math.round(gramosPorVenta * 100) / 100,
       notas: "Generado desde la calculadora",
+      filamentoId: selStock || "",
+      desperdicio: Number(desperdicio) || 0,
       fechaCreacion: todayISO(),
       mayoristaTiers: defaultTiers(),
     });
@@ -3500,6 +3701,7 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
       estado: "pendiente",
       notas: "Generado desde la calculadora",
       costoEstimado: Math.round(costoUnitario * cant),
+      amortizacionEstimado: Math.round((costoAmortizacion / Math.max(1, unidadesVenta)) * cant),
       pesoEstimado: Math.round(gramosPorVenta * cant),
       tiempoEstimado: Math.round(horasPorVenta * cant * 10) / 10,
     });
@@ -3548,7 +3750,7 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
               <select value={selStock} onChange={(e) => setSelStock(e.target.value)}>
                 <option value="">— completar precio manualmente —</option>
                 {stock.map((s) => (
-                  <option key={s.id} value={s.id}>{s.material} {s.color} ({formatARS(s.precioKg)}/kg)</option>
+                  <option key={s.id} value={s.id}>{s.marca ? `${s.marca} · ` : ""}{s.material} {s.color} ({formatARS(s.precioKg)}/kg)</option>
                 ))}
               </select>
             </label>
@@ -3568,6 +3770,7 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
           </AccordionSection>
 
           <AccordionSection icon={Gauge} color="violet" title="Amortización de impresora" subtitle="Creality Hi Combo" open={open.amortizacion} onToggle={() => toggle("amortizacion")}>
+            <label>Nombre de la impresora<input value={nombreImpresora} onChange={(e) => setNombreImpresora(e.target.value)} placeholder="Ej: Creality Hi Combo" /></label>
             <div className="form-row">
               <label>Precio de la impresora (ARS)<input type="number" min="0" value={precioImpresora} onChange={(e) => setPrecioImpresora(e.target.value)} /></label>
               <label>Vida útil estimada (h)<input type="number" min="1" value={vidaUtilHoras} onChange={(e) => setVidaUtilHoras(e.target.value)} /></label>
@@ -3710,10 +3913,19 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
             </div>
 
             <input
-              placeholder={destino === "producto" ? "Nombre del producto" : "Nombre de la pieza / pedido"}
+              placeholder={destino === "producto" ? "Nombre del producto" : "Nombre del pedido"}
               value={nombreProducto}
               onChange={(e) => setNombreProducto(e.target.value)}
             />
+
+            {destino === "producto" && (
+              <label className="calc-product-image">
+                Imagen del producto
+                <input type="file" accept="image/*" onChange={async (e) => { const file = e.target.files?.[0]; if (file) { try { setFotoProducto(await compressImage(file, 900, 0.8)); } catch (error) { alert("No se pudo cargar esa imagen."); } } e.target.value = ""; }} />
+                {fotoProducto && <img src={fotoProducto} alt="Vista previa del producto" />}
+                <span>También podés pegar una imagen desde el portapapeles.</span>
+              </label>
+            )}
 
             {destino === "pedido" && (
               <div className="form-row" style={{ marginTop: 4 }}>
@@ -5713,4 +5925,227 @@ const CSS = `
 .tinsky-root[data-theme="dark"] .sidebar-item.active { color: #0D1117; }
 .tinsky-root[data-theme="dark"] .btn-accent,
 .tinsky-root[data-theme="dark"] .btn-mini { color: #0D1117; }
+
+/* TINSKY MANAGER 2.0 — identidad visual atrevida, sin tocar la lógica del negocio */
+.tinsky-root {
+  --bg: #FFF5E9;
+  --paper: #FFFFFF;
+  --ink: #17213A;
+  --ink-soft: #59627A;
+  --line: #E9DCCB;
+  --accent: #F04438;
+  --accent-soft: #FFE1D8;
+  --teal: #087E8B;
+  --teal-soft: #D5F3F0;
+  --violet: #6039D2;
+  --violet-soft: #EAE2FF;
+  --success: #16834A;
+  --success-soft: #DDF5E6;
+  --warning: #B86A00;
+  --warning-soft: #FFF0C2;
+  --danger: #D92D45;
+  --danger-soft: #FFE0E5;
+  --radius: 18px;
+  --shadow: 0 3px 0 rgba(23,33,58,.07), 0 12px 28px rgba(23,33,58,.07);
+  background:
+    radial-gradient(ellipse at 88% 0%, rgba(255,196,61,.19), transparent 34%),
+    radial-gradient(ellipse at 0% 35%, rgba(8,126,139,.08), transparent 30%),
+    var(--bg);
+  font-family: 'IBM Plex Sans', sans-serif;
+}
+.tinsky-root[data-theme="dark"] {
+  --bg: #11172A;
+  --paper: #1B2440;
+  --ink: #F7F4EF;
+  --ink-soft: #B4BCD0;
+  --line: #35405D;
+  --accent: #FF5A4F;
+  --accent-soft: #492A39;
+  --teal: #43D6C5;
+  --teal-soft: #173C49;
+  --violet: #A68BFF;
+  --violet-soft: #302B59;
+  --success: #5CE09A;
+  --success-soft: #173D32;
+  --warning: #FFD166;
+  --warning-soft: #473A20;
+  --danger: #FF7185;
+  --danger-soft: #492A39;
+  --shadow: 0 4px 0 rgba(0,0,0,.16), 0 14px 32px rgba(0,0,0,.22);
+  background:
+    radial-gradient(ellipse at 90% 0%, rgba(255,90,79,.12), transparent 34%),
+    radial-gradient(ellipse at 0% 35%, rgba(67,214,197,.08), transparent 30%),
+    var(--bg);
+}
+.tinsky-root .sidebar {
+  background: #17213A;
+  color: #FFF9F0;
+  border-right: 0;
+  padding: 22px 15px;
+  gap: 22px;
+}
+.tinsky-root .sidebar-brand p { color: #C6CEE0; }
+.tinsky-root .sidebar-item {
+  color: #C6CEE0;
+  border-radius: 13px;
+  font-weight: 600;
+  padding: 11px 12px;
+  transition: background .18s ease, transform .18s ease, color .18s ease;
+}
+.tinsky-root .sidebar-item:hover {
+  background: rgba(255,255,255,.10);
+  color: white;
+  transform: translateX(2px);
+}
+.tinsky-root .sidebar-item.active {
+  color: #17213A;
+  background: #FFD166;
+  box-shadow: 0 4px 0 rgba(0,0,0,.14);
+}
+.tinsky-root .sidebar-footer .theme-toggle {
+  background: rgba(255,255,255,.09);
+  border-color: rgba(255,255,255,.18);
+  color: white;
+}
+.tinsky-root .main-area { min-height: 100vh; }
+.tinsky-root .topbar {
+  padding: 22px 30px;
+  background: rgba(255,255,255,.58);
+  border-bottom: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+}
+.tinsky-root[data-theme="dark"] .topbar { background: rgba(27,36,64,.76); }
+.tinsky-root .topbar h2 {
+  font-size: clamp(21px, 2vw, 27px);
+  font-weight: 700;
+  letter-spacing: -.8px;
+}
+.tinsky-root .content { padding: 28px 30px 44px; }
+.tinsky-root .section-head h2 {
+  font-size: clamp(22px, 2vw, 28px);
+  letter-spacing: -.8px;
+  font-weight: 700;
+}
+.tinsky-root .panel,
+.tinsky-root .stat-card,
+.tinsky-root .row-card,
+.tinsky-root .product-card,
+.tinsky-root .spool-card,
+.tinsky-root .accordion,
+.tinsky-root .form-card,
+.tinsky-root .hero-cell {
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  border-color: var(--line);
+}
+.tinsky-root .stat-card {
+  border-top: 5px solid var(--accent);
+  padding: 19px;
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+.tinsky-root .stat-card:nth-child(2n) { border-top-color: var(--teal); }
+.tinsky-root .stat-card:nth-child(3n) { border-top-color: var(--violet); }
+.tinsky-root .stat-card:hover,
+.tinsky-root .product-card:hover,
+.tinsky-root .row-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 0 rgba(23,33,58,.07), 0 18px 34px rgba(23,33,58,.11);
+}
+.tinsky-root .stat-value { font-size: clamp(23px, 2vw, 29px); letter-spacing: -.8px; }
+.tinsky-root .stat-label { letter-spacing: .8px; font-weight: 700; }
+.tinsky-root .btn-accent {
+  background: var(--accent);
+  border-radius: 12px;
+  padding: 11px 17px;
+  box-shadow: 0 4px 0 #B92F2A, 0 8px 18px rgba(240,68,56,.18);
+  font-weight: 700;
+}
+.tinsky-root .btn-accent:hover { filter: saturate(1.12) brightness(1.04); transform: translateY(-1px); }
+.tinsky-root .btn-mini {
+  background: var(--violet);
+  border-radius: 10px;
+  font-weight: 700;
+}
+.tinsky-root .form-card { border-left: 5px solid var(--accent); }
+.tinsky-root input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
+.tinsky-root select:focus,
+.tinsky-root textarea:focus {
+  outline: 3px solid color-mix(in srgb, var(--teal) 24%, transparent);
+  border-color: var(--teal);
+}
+.tinsky-root .badge,
+.tinsky-root .badge-select { font-weight: 700; }
+.tinsky-root .product-photo { border-radius: 14px; }
+.tinsky-root .hero-cell.main {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+.tinsky-root .hero-cell.main span,
+.tinsky-root .hero-cell.main strong { color: white; }
+.tinsky-root .sync-status { border-radius: 0; }
+.tinsky-root button { -webkit-tap-highlight-color: transparent; }
+.tinsky-root button:focus-visible,
+.tinsky-root a:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 3px;
+}
+@media (max-width: 860px) {
+  .tinsky-root .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    overflow: hidden;
+    box-shadow: 0 5px 18px rgba(0,0,0,.13);
+  }
+  .tinsky-root .sidebar-nav { scrollbar-width: thin; }
+  .tinsky-root .sidebar-item.active { transform: none; }
+  .tinsky-root .content { padding: 20px 16px 34px; }
+  .tinsky-root .topbar { padding: 16px; }
+}
+@media (max-width: 560px) {
+  .tinsky-root .sidebar { gap: 7px; padding: 8px; }
+  .tinsky-root .brand-logo-img { width: 36px; height: 36px; }
+  .tinsky-root .sidebar-item { padding: 7px 9px; font-size: 10px; }
+  .tinsky-root .sidebar-footer { gap: 4px; padding: 0; }
+  .tinsky-root .theme-toggle { width: 32px; height: 32px; }
+  .tinsky-root .cards-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
+  .tinsky-root .stat-card { padding: 12px; gap: 7px; }
+  .tinsky-root .stat-value { font-size: 20px; }
+  .tinsky-root .row-card { align-items: flex-start; flex-direction: column; }
+  .tinsky-root .row-side { justify-content: flex-start; }
+}
+
+.tinsky-root .product-grid { gap: 4px; align-items: stretch; }
+.tinsky-root .product-card { overflow: hidden; border-radius: 14px; padding: 0; display: flex; flex-direction: column; }
+.tinsky-root .product-card > :not(.product-photo-button):not(.product-photo):not(.product-card-actions):not(.top-badge) { margin-left: 12px; margin-right: 12px; }
+.tinsky-root .product-photo-button, .tinsky-root .product-photo { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border: 0; padding: 0; background: var(--paper); }
+.tinsky-root .product-card .product-photo.placeholder { display: grid; place-items: center; }
+.tinsky-root .product-card .row-title { font-size: 15px; font-weight: 700; margin-top: 12px; }
+.tinsky-root .product-card .price-pill.main strong { font-size: clamp(20px, 2.1vw, 30px); line-height: 1.1; }
+.tinsky-root .product-grid-controls { max-width: 360px; margin: 0 0 12px auto; }
+.tinsky-root .product-grid-controls label { font-size: 12px; }
+.tinsky-root .product-grid-controls input { accent-color: var(--accent); }
+.tinsky-root .modal-backdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.72); display: grid; place-items: center; padding: 20px; }
+.tinsky-root .modal-card { width: min(760px, 100%); max-height: min(88vh, 900px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 20px; box-shadow: 0 24px 80px rgba(0,0,0,.45); }
+.tinsky-root .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.tinsky-root .modal-head h3 { margin: 0; }
+.tinsky-root .shared-material-row { align-items: end; }
+.tinsky-root .printer-amortization { margin-bottom: 16px; }
+.tinsky-root .printer-progress { margin: 14px 0 18px; }
+.tinsky-root .printer-progress-head, .tinsky-root .printer-progress-meta, .tinsky-root .printer-add-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tinsky-root .printer-progress-head > input { max-width: 55%; font-weight: 700; }
+.tinsky-root .printer-target { display: flex; align-items: center; gap: 8px; }
+.tinsky-root .printer-target input { width: 150px; }
+.tinsky-root .printer-progress-track { height: 14px; overflow: hidden; background: var(--line); border-radius: 999px; margin: 10px 0 5px; }
+.tinsky-root .printer-progress-fill { height: 100%; background: linear-gradient(90deg, var(--teal), var(--accent)); border-radius: inherit; transition: width .35s ease; }
+.tinsky-root .printer-progress-meta { font-size: 12px; color: var(--ink-soft); }
+.tinsky-root .printer-completed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: #d92338; color: #fff; border-radius: 10px; padding: 12px 14px; margin: 8px 0; }
+.tinsky-root .printer-add-row { margin-top: 16px; flex-wrap: wrap; }
+.tinsky-root .printer-add-row > input { flex: 1 1 180px; }
+.tinsky-root .calc-product-image { display: grid; gap: 8px; padding: 12px; border: 1px dashed var(--line); border-radius: 10px; margin: 8px 0; }
+.tinsky-root .calc-product-image img { max-width: 180px; max-height: 180px; border-radius: 10px; object-fit: cover; }
+@media (max-width: 900px) { .tinsky-root .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; } }
+@media (max-width: 580px) { .tinsky-root .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .tinsky-root .printer-progress-head, .tinsky-root .printer-add-row { align-items: stretch; flex-direction: column; } .tinsky-root .printer-target input { width: 100%; } }
+
 `;
