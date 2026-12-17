@@ -1080,6 +1080,7 @@ function Resumen({ data }) {
   const ventas = data.ventas || [];
 
   const ventasMes = ventas.filter((v) => (v.fecha || "").slice(0, 7) === mesActual);
+  const pedidosRecientes = [...(data.orders || [])].sort((a, b) => (b.fechaCreacion || "").localeCompare(a.fechaCreacion || "")).slice(0, 5);
   const ingresosMes = ventasMes.reduce((acc, v) => acc + (Number(v.monto) || 0), 0);
   const costoMes = ventasMes.reduce((acc, v) => acc + (Number(v.costo) || 0), 0);
   const gananciaMes = ingresosMes - costoMes;
@@ -1117,7 +1118,7 @@ function Resumen({ data }) {
       const gastos = (data.purchases || [])
         .filter((p) => (p.fecha || "").slice(0, 7) === m)
         .reduce((acc, p) => acc + (Number(p.monto) || 0), 0);
-      return { mes: `${NOMBRE_MES[Number(mm) - 1]}`, Ingresos: ingresos, Ganancia: ingresos - costo, Gastos: gastos };
+      return { mes: `${NOMBRE_MES[Number(mm) - 1]}`, Ingresos: ingresos, Costo: costo, Ganancia: ingresos - costo, Porcentaje: ingresos > 0 ? Math.round(((ingresos - costo) / ingresos) * 100) : 0, Gastos: gastos };
     });
   }, [ventas, data.purchases]);
 
@@ -1134,7 +1135,6 @@ function Resumen({ data }) {
 
   return (
     <div className="resumen">
-      <ProduccionCard data={data} />
       <PrinterAmortization data={data} onSave={(impresoras) => persist({ ...data, impresoras })} />
 
       <div className="cards-grid">
@@ -1161,48 +1161,49 @@ function Resumen({ data }) {
       </div>
 
       <div className="resumen-split">
-        <div className="panel">
-          <h3>Historial completo — ingresos y ganancia</h3>
+        <div className="panel summary-panel">
+          <h3>Historial de los meses</h3>
+          <p className="subcopy">Facturación, costos y ganancias de cada mes.</p>
           {chartData.length === 0 ? (
-            <p className="empty-note">Todavía no hay ventas registradas para graficar.</p>
+            <p className="empty-note">Todavía no hay movimientos para armar el historial.</p>
           ) : (
-            <div style={{ width: "100%", height: 260 }}>
-              <ResponsiveContainer>
-                <BarChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-                  <XAxis dataKey="mes" stroke="var(--ink-soft)" fontSize={11} interval={chartData.length > 12 ? 1 : 0} />
-                  <YAxis stroke="var(--ink-soft)" fontSize={11} width={64} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} />
-                  <Tooltip
-                    formatter={(v) => formatARS(v)}
-                    contentStyle={{ background: "var(--paper)", border: "1px solid var(--line)", borderRadius: 8, color: "var(--ink)" }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Bar dataKey="Ingresos" fill="var(--accent)" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="Ganancia" fill="var(--success)" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="Gastos" fill="var(--teal)" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="month-history-wrap">
+              <table className="month-history">
+                <thead><tr><th>Mes</th><th>Facturado</th><th>Costo</th><th>Ganancia</th><th>%</th></tr></thead>
+                <tbody>{[...chartData].reverse().map((mes) => (
+                  <tr key={mes.mes}>
+                    <td>{mes.mes}</td>
+                    <td className="mono">{formatARS(mes.Ingresos)}</td>
+                    <td className="mono">{formatARS(mes.Costo)}</td>
+                    <td className="mono">{formatARS(mes.Ganancia)}</td>
+                    <td>{mes.Porcentaje}%</td>
+                  </tr>
+                ))}</tbody>
+              </table>
             </div>
           )}
         </div>
 
-        <div className="panel ranking-panel">
-          <h3><Trophy size={15} /> Más vendidos</h3>
-          {topProductos.length === 0 ? (
-            <p className="empty-note">Todavía no hay ventas para armar el ranking.</p>
-          ) : (
-            <ol className="ranking-list">
-              {topProductos.map((p, idx) => (
-                <li key={p.nombre} className="ranking-row">
-                  <span className="ranking-pos">{idx + 1}</span>
-                  <div className="ranking-info">
-                    <p className="ranking-name">{p.nombre}</p>
-                    <p className="ranking-units">{p.unidades} unidad{p.unidades !== 1 ? "es" : ""} vendida{p.unidades !== 1 ? "s" : ""}</p>
+        <div className="panel summary-panel">
+          <h3>Pedidos recientes</h3>
+          <p className="subcopy">Los últimos movimientos del taller.</p>
+          {pedidosRecientes.length === 0 ? <p className="empty-note">Todavía no hay pedidos registrados.</p> : (
+            <div className="summary-orders">
+              {pedidosRecientes.map((pedido) => {
+                const estado = ESTADOS_PEDIDO.find((item) => item.v === pedido.estado);
+                const estadoClase = pedido.estado === "entregado" ? "completed" : pedido.estado === "listo" ? "ready" : pedido.estado === "en_impresion" ? "production" : "";
+                return (
+                  <div className="summary-order" key={pedido.id}>
+                    <div>
+                      <strong>{pedido.producto}</strong>
+                      <small>{pedido.cliente || "Sin cliente"} · {pedido.fechaEntrega ? new Date(pedido.fechaEntrega + "T00:00:00").toLocaleDateString("es-AR") : "Sin fecha de entrega"}</small>
+                      <span className={"summary-badge " + estadoClase}>{estado?.label || "Pendiente"}</span>
+                    </div>
+                    <span className="summary-order-price mono">{formatARS(pedido.precioTotal)}</span>
                   </div>
-                  <span className="ranking-total mono">{formatARS(p.total)}</span>
-                </li>
-              ))}
-            </ol>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>
@@ -2848,6 +2849,7 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta, u
   const [editingId, setEditingId] = useState(null);
   const [orden, setOrden] = useState("publicacion");
   const [columnas, setColumnas] = useState(4);
+  const escalaProductos = ({ 3: 1.2, 4: 0.9, 5: 0.75, 6: 0.6 })[columnas];
   const [costosAbiertos, setCostosAbiertos] = useState(false);
   const [materialesCompartidos, setMaterialesCompartidos] = useState(data.costosCompartidos?.materiales || (data.stock || []).map((item) => ({ id: item.id, marca: item.marca || "", material: item.material || "PLA", precioKg: item.precioKg || 0 })));
   const [nuevoMaterial, setNuevoMaterial] = useState({ marca: "", material: "PLA", precioKg: "" });
@@ -3323,11 +3325,11 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta, u
       )}
 
       <div className="product-grid-controls">
-        <label>Tamaño de vista · {Math.round(130 - columnas * 10)}% · {columnas} por fila
+        <label>Tamaño de vista · {Math.round(escalaProductos * 100)}% · {columnas} por fila
           <input type="range" min="3" max="6" step="1" value={columnas} onChange={(e) => setColumnas(Number(e.target.value))} />
         </label>
       </div>
-      <div className="product-grid" style={{ gridTemplateColumns: `repeat(${columnas}, minmax(0, 1fr))` }}>
+      <div className="product-grid" style={{ gridTemplateColumns: `repeat(${columnas}, minmax(0, 1fr))`, "--product-scale": String(escalaProductos) }}>
         {sortedProducts.length === 0 && <p className="empty-note">Todavía no cargaste productos en el catálogo.</p>}
         {sortedProducts.map((p, idx) => {
           const costo = Number(p.costo) || 0;
@@ -3337,12 +3339,13 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta, u
           const tiers = (p.mayoristaTiers || []).filter((t) => t.habilitado && t.precio !== "");
           const esTop = orden === "vendidos" && idx === 0 && vendidos > 0;
           return (
-            <div key={p.id} className="product-card">
+            <div key={p.id} className={"product-card" + (vendiendoId === p.id ? " is-selling" : "")}>
               {esTop && <span className="top-badge">🔥 Top ventas</span>}
               <div className="product-card-actions">
                 <button className="icon-btn" onClick={() => empezarEdicion(p)}><Pencil size={14} /></button>
                 <button className="icon-btn" onClick={() => eliminarProductoConArchivo(p)}><Trash2 size={14} /></button>
               </div>
+              <div className="product-card-inner">
               {p.foto ? (
                 <button type="button" className="product-photo-button" onClick={() => setFotoAmpliada({ src: p.foto, nombre: p.nombre })} aria-label={`Ver foto de ${p.nombre}`}>
                   <img src={p.foto} alt={p.nombre} className="product-photo" />
@@ -3397,10 +3400,11 @@ function Productos({ data, addProduct, updateProduct, deleteProduct, addVenta, u
                   </div>
                 </div>
               ) : (
-                <button className="btn-mini full-width" onClick={() => { setVendiendoId(p.id); setVenta({ cantidad: 1, medioPago: MEDIOS_PAGO[0], precioVenta: "" }); }}>
+                <button className="btn-mini full-width" onClick={() => { setVendiendoId(p.id); setVenta({ cantidad: 1, medioPago: MEDIOS_PAGO[0], precioVenta: String(unit) }); }}>
                   <DollarSign size={12} /> Vendí
                 </button>
               )}
+              </div>
             </div>
           );
         })}
@@ -3769,7 +3773,7 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
             </div>
           </AccordionSection>
 
-          <AccordionSection icon={Gauge} color="violet" title="Amortización de impresora" subtitle="Creality Hi Combo" open={open.amortizacion} onToggle={() => toggle("amortizacion")}>
+          <AccordionSection icon={Gauge} color="violet" title="Amortización de impresora" open={open.amortizacion} onToggle={() => toggle("amortizacion")}>
             <label>Nombre de la impresora<input value={nombreImpresora} onChange={(e) => setNombreImpresora(e.target.value)} placeholder="Ej: Creality Hi Combo" /></label>
             <div className="form-row">
               <label>Precio de la impresora (ARS)<input type="number" min="0" value={precioImpresora} onChange={(e) => setPrecioImpresora(e.target.value)} /></label>
@@ -6147,5 +6151,133 @@ const CSS = `
 .tinsky-root .calc-product-image img { max-width: 180px; max-height: 180px; border-radius: 10px; object-fit: cover; }
 @media (max-width: 900px) { .tinsky-root .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; } }
 @media (max-width: 580px) { .tinsky-root .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .tinsky-root .printer-progress-head, .tinsky-root .printer-add-row { align-items: stretch; flex-direction: column; } .tinsky-root .printer-target input { width: 100%; } }
+
+
+:root { color-scheme: dark; }
+.tinsky-root[data-theme="dark"] {
+  --bg:#0A1020; --paper:#141F36; --ink:#F5F7FC; --ink-soft:#A9B6D0; --line:#344360;
+  --accent:#F04438; --accent-soft:#48252D; --teal:#2FC8E6; --teal-soft:#103A4B;
+  --blue:#1681CC; --blue-soft:#142D4A; --cyan:#2FC8E6; --cyan-soft:#103A4B; --yellow:#FFD347; --yellow-soft:#463A1A;
+  --violet:#1681CC; --violet-soft:#142D4A; --success:#61D6BA; --success-soft:#103A4B;
+  --warning:#FFD347; --warning-soft:#463A1A; --danger:#F04438; --danger-soft:#48252D;
+  --shadow:0 4px 0 rgba(0,0,0,.16),0 14px 32px rgba(0,0,0,.22);
+  background:radial-gradient(ellipse at 90% 0%,rgba(22,129,204,.16),transparent 34%),radial-gradient(ellipse at 0% 40%,rgba(240,68,56,.10),transparent 32%),var(--bg);
+}
+.tinsky-root .sidebar { background:#0C162A; border-right:1px solid var(--line); }
+.tinsky-root .topbar { background:rgba(20,31,54,.92); border-bottom-color:var(--line); }
+.tinsky-root .content { max-width:1440px; padding:28px 30px 44px; }
+.tinsky-root .panel,.tinsky-root .accordion,.tinsky-root .form-card,.tinsky-root .stat-card,.tinsky-root .product-card { border-color:var(--line); box-shadow:var(--shadow); }
+.tinsky-root input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.tinsky-root select,.tinsky-root textarea { background:#0C162A; color:var(--ink); border-color:var(--line); }
+.tinsky-root .btn-accent { background:var(--blue, #1681CC); border-color:var(--blue, #1681CC); color:#fff !important; box-shadow:0 4px 0 #0B5590; }
+.tinsky-root .btn-mini { background:#1681CC; border-color:#1681CC; color:#fff !important; }
+.tinsky-root .btn-mini:hover,.tinsky-root .btn-accent:hover { filter:brightness(1.08); }
+.tinsky-root .product-grid { max-width:1620px; gap:0; align-items:start; justify-content:start; grid-auto-rows:auto; }
+.tinsky-root .product-card { width:100%; min-width:0; min-height:0; height:auto; aspect-ratio:1/1; padding:0; overflow:hidden; display:block; align-self:start; border-radius:0; box-shadow:none; background:#101A2E; }
+.tinsky-root .product-card-inner { width:calc(100% / var(--product-scale,1)); height:calc(100% / var(--product-scale,1)); display:flex; flex-direction:column; align-items:stretch; gap:7px; padding:10px; transform:scale(var(--product-scale,1)); transform-origin:top left; }
+.tinsky-root .product-card-inner > * { margin:0 !important; min-width:0; }
+.tinsky-root .product-card-actions { z-index:3; top:8px; right:8px; }
+.tinsky-root .product-card .product-photo-button,.tinsky-root .product-card .product-photo { flex:0 0 150px; width:100%; height:150px; aspect-ratio:auto; margin:0; padding:0; border:1px solid #344360; border-radius:11px; overflow:hidden; object-fit:cover; background:#0C162A; }
+.tinsky-root .product-card .product-photo-button { cursor:zoom-in; }
+.tinsky-root .product-card .product-photo.placeholder { display:grid; place-items:center; }
+.tinsky-root .product-card .product-photo-button .product-photo { display:block; width:100%; height:100%; border:0; border-radius:10px; object-fit:cover; }
+.tinsky-root .product-card .row-title { margin:0; font-size:14px; font-weight:750; line-height:1.2; }
+.tinsky-root .product-card .row-sub,.tinsky-root .product-card .row-notes { margin:0; color:var(--ink-soft); font-size:10px; line-height:1.25; }
+.tinsky-root .product-card .cost-line { margin:0; color:var(--ink-soft); font-size:10px; }
+.tinsky-root .product-card .full-width { width:100%; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tinsky-root .product-card .price-pills { display:flex; align-content:start; align-items:stretch; flex-wrap:wrap; gap:5px; margin:0; }
+.tinsky-root .product-card .price-pill.main { display:flex; flex:1 1 100%; justify-content:space-between; align-items:center; gap:8px; padding:7px 10px; border-radius:11px; border-bottom:3px solid var(--warning); background:linear-gradient(135deg,#D92D34,#F04438); color:#fff; }
+.tinsky-root .product-card .price-pill.main span,.tinsky-root .product-card .price-pill.main em { color:rgba(255,255,255,.9); }
+.tinsky-root .product-card .price-pill.main strong { color:#fff; font-size:22px; line-height:1.1; letter-spacing:-.5px; }
+.tinsky-root .product-card .price-pill:not(.main) { padding:5px 8px; background:var(--teal-soft); color:var(--teal); font-size:10px; }
+.tinsky-root .product-card .price-pill:not(.main) strong { color:var(--ink); font-size:11px; }
+.tinsky-root .product-card > .top-badge { position:absolute; z-index:4; left:8px; top:8px; }
+.tinsky-root .product-card .venta-inline { display:grid; gap:6px; margin-top:auto !important; }
+.tinsky-root .product-card .venta-inline .form-row { gap:6px; }
+.tinsky-root .product-card .venta-inline label { font-size:9px; }
+.tinsky-root .product-card .venta-inline input,.tinsky-root .product-card .venta-inline select { min-height:30px; padding:4px 7px; font-size:11px; }
+.tinsky-root .product-card.is-selling .product-photo-button,.tinsky-root .product-card.is-selling > .product-photo { flex-basis:95px; height:95px; }
+.tinsky-root .product-grid-controls { max-width:360px; margin:0 0 12px auto; }
+.tinsky-root .product-grid-controls label { color:var(--ink-soft); font-size:11px; }
+.tinsky-root .product-grid-controls input[type="range"] { accent-color:var(--yellow); }
+.tinsky-root .printer-amortization { margin:0 0 16px; padding:18px 20px; border:1px solid #756326; border-radius:18px; background:linear-gradient(110deg,#282719,#141F36 70%); }
+.tinsky-root .printer-amortization h3 { margin:0 0 12px; font-size:15px; }
+.tinsky-root .printer-progress-head > input,.tinsky-root .printer-target input,.tinsky-root .printer-add-row input { color:var(--ink); background:#0C162A; border:1px solid var(--line); border-radius:10px; min-height:34px; padding:6px 9px; font-size:12px; }
+.tinsky-root .printer-progress-head > input { width:220px; max-width:60%; }
+.tinsky-root .printer-target { color:var(--ink-soft); font-size:11px; }
+.tinsky-root .printer-target input { width:145px; }
+.tinsky-root .printer-progress-track { height:12px; background:#0A1020; }
+.tinsky-root .printer-progress-fill { background:linear-gradient(90deg,#F04438,#FFD347); }
+.tinsky-root .printer-progress-meta { color:var(--ink-soft); font-size:10px; }
+.tinsky-root .printer-progress-meta strong { color:var(--yellow); }
+.tinsky-root .printer-completed { background:linear-gradient(120deg,#A51F2B,#D92D34); border:1px solid #FF7070; color:#fff; }
+.tinsky-root .printer-add-row { justify-content:flex-start; }
+.tinsky-root .printer-add-row .btn-secondary { flex:0 0 auto; }
+.tinsky-root .resumen .cards-grid { margin:0 0 14px; }
+@media(max-width:900px) {
+  .tinsky-root .content { padding:22px 18px; }
+  .tinsky-root .product-grid { grid-template-columns:repeat(3,minmax(0,1fr)) !important; --product-scale:.9 !important; }
+}
+@media(max-width:580px) {
+  .tinsky-root .content { padding:16px 10px 24px; }
+  .tinsky-root .product-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; --product-scale:.65 !important; }
+  .tinsky-root .printer-progress-head,.tinsky-root .printer-add-row { align-items:stretch; flex-direction:column; }
+  .tinsky-root .printer-progress-head > input,.tinsky-root .printer-target input { width:100%; max-width:none; }
+}
+
+/* Ajustes finales de consistencia visual en todas las secciones */
+.tinsky-root .content { max-width: 1540px; margin-inline: auto; }
+.tinsky-root .product-grid { grid-template-columns: repeat(var(--product-columns, 4), minmax(0,1fr)); gap: 0; }
+.tinsky-root .product-grid[style*="repeat(3"] { --product-columns:3; }
+.tinsky-root .product-grid[style*="repeat(4"] { --product-columns:4; }
+.tinsky-root .product-grid[style*="repeat(5"] { --product-columns:5; }
+.tinsky-root .product-grid[style*="repeat(6"] { --product-columns:6; }
+.tinsky-root .product-card { position:relative; aspect-ratio:1/1; }
+.tinsky-root .product-card > .product-card-inner { margin:0 !important; padding:10px; }
+.tinsky-root .product-card-inner > .product-photo-button,
+.tinsky-root .product-card-inner > .product-photo { margin:0 !important; flex:0 0 150px; }
+.tinsky-root .product-card-inner > .btn-mini.full-width { margin-top:auto !important; }
+.tinsky-root .product-card .btn-mini.full-width { min-height:28px; border-radius:8px; }
+.tinsky-root .product-card-actions .icon-btn { background:#141F36; color:#F5F7FC; border-color:#344360; }
+.tinsky-root .product-grid-controls { width:min(340px,100%); }
+.tinsky-root .product-grid-controls label { display:grid; grid-template-columns:1fr; gap:6px; }
+.tinsky-root .product-grid-controls input { width:100%; }
+.tinsky-root .resumen-split { grid-template-columns:minmax(0,1.25fr) minmax(280px,.75fr); gap:14px; }
+.tinsky-root .month-history-wrap { overflow-x:auto; }
+.tinsky-root .month-history { width:100%; border-collapse:collapse; font-size:12px; }
+.tinsky-root .month-history th { color:var(--ink-soft); font-size:10px; letter-spacing:.06em; text-transform:uppercase; text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); }
+.tinsky-root .month-history td { color:var(--ink); padding:11px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+.tinsky-root .month-history td:nth-child(n+2) { font-variant-numeric:tabular-nums; }
+.tinsky-root .month-history tr:last-child td { border-bottom:0; }
+.tinsky-root .summary-panel { min-width:0; }
+.tinsky-root .summary-orders { display:grid; gap:8px; }
+.tinsky-root .summary-order { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px; background:#0C162A; border:1px solid var(--line); border-radius:12px; }
+.tinsky-root .summary-order-main { min-width:0; display:grid; gap:4px; }
+.tinsky-root .summary-order-main strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tinsky-root .summary-order-side { display:flex; align-items:center; gap:8px; flex:0 0 auto; }
+.tinsky-root .accordion { background:var(--paper); }
+.tinsky-root .accordion-header { color:var(--ink); }
+.tinsky-root .accordion-body { color:var(--ink); }
+.tinsky-root .calc-grid { align-items:start; }
+.tinsky-root .breakdown { top:16px; }
+.tinsky-root .calc-grid .panel, .tinsky-root .calc-grid .accordion,
+.tinsky-root .resumen .panel, .tinsky-root .pedidos .panel,
+.tinsky-root .ventas .panel, .tinsky-root .estadisticas .panel,
+.tinsky-root .planner .panel { background:var(--paper); }
+.tinsky-root .section-head { align-items:center; gap:12px; }
+.tinsky-root .empty-note { color:var(--ink-soft); }
+.tinsky-root .badge, .tinsky-root .badge-select { border-radius:999px; }
+.tinsky-root .printer-progress-head > input,
+.tinsky-root .printer-target input,
+.tinsky-root .printer-add-row input { color:var(--ink) !important; background:#0C162A !important; border:1px solid var(--line) !important; border-radius:10px; }
+@media(max-width:900px) {
+  .tinsky-root .resumen-split { grid-template-columns:1fr; }
+  .tinsky-root .product-grid { grid-template-columns:repeat(3,minmax(0,1fr)) !important; }
+}
+@media(max-width:580px) {
+  .tinsky-root .product-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+  .tinsky-root .resumen-split { grid-template-columns:1fr; }
+}
+
 
 `;
