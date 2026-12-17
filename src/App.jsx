@@ -316,6 +316,8 @@ const defaultData = {
   ventas: [],
   presupuestos: [],
   consumos: [],
+  impresoras: [],
+  costosCompartidos: { materiales: [], precioKwh: 120 },
   config: { horasImpresionDiarias: 4, multiplicadorValorNegocio: 2.5 },
   calculadoraState: {
     open: { material: true, electricidad: true, amortizacion: false, extras: false, margen: true },
@@ -335,6 +337,7 @@ const defaultData = {
     valorHora: 1000,
     horasTrabajoPersonal: 0.5,
     precioImpresora: 450000,
+    nombreImpresora: "Creality Hi Combo",
     vidaUtilHoras: 5000,
     mantenimientoMes: 5000,
     horasUsoMensual: 60,
@@ -6113,7 +6116,7 @@ const CSS = `
   .tinsky-root .row-side { justify-content: flex-start; }
 }
 
-.tinsky-root .product-grid { gap: 8px; align-items: stretch; }
+.tinsky-root .product-grid { gap: 4px; align-items: stretch; }
 .tinsky-root .product-card { overflow: hidden; border-radius: 14px; padding: 0; display: flex; flex-direction: column; }
 .tinsky-root .product-card > :not(.product-photo-button):not(.product-photo):not(.product-card-actions):not(.top-badge) { margin-left: 12px; margin-right: 12px; }
 .tinsky-root .product-photo-button, .tinsky-root .product-photo { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border: 0; padding: 0; background: var(--paper); }
