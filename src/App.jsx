@@ -678,16 +678,22 @@ export default function App() {
   const deleteIdea = (id) => persist({ ...data, ideas: (data.ideas || []).filter((idea) => idea.id !== id) });
 
   const addVenta = (item) => {
-    const impresoras = aplicarAmortizacion(data, item.amortizacion);
-    return persist({ ...data, ...(impresoras ? { impresoras } : {}), ventas: [...data.ventas, { id: uid(), fecha: item.fecha || todayISO(), ...item, hora: nowHHMM() }] });
+    const amortizacion = amortizacionDeVenta(data, item);
+    const impresoras = aplicarAmortizacion(data, amortizacion);
+    return persist({
+      ...data,
+      ...(impresoras ? { impresoras } : {}),
+      ventas: [...data.ventas, { id: uid(), fecha: item.fecha || todayISO(), ...item, amortizacion, hora: nowHHMM() }],
+    });
   };
   const registrarCobroPedido = (id, patch, venta) => {
-    const impresoras = aplicarAmortizacion(data, venta.amortizacion);
+    const amortizacion = amortizacionDeVenta(data, venta);
+    const impresoras = aplicarAmortizacion(data, amortizacion);
     return persist({
       ...data,
       ...(impresoras ? { impresoras } : {}),
       orders: data.orders.map((o) => o.id === id ? { ...o, ...patch } : o),
-      ventas: [...data.ventas, { id: uid(), fecha: todayISO(), ...venta, hora: nowHHMM() }],
+      ventas: [...data.ventas, { id: uid(), fecha: todayISO(), ...venta, amortizacion, hora: nowHHMM() }],
     });
   };
   const updateVenta = (id, patch) => persist({ ...data, ventas: data.ventas.map((v) => (v.id === id ? { ...v, ...patch } : v)) });
@@ -994,9 +1000,46 @@ function ProduccionCard({ data }) {
   );
 }
 
+function tasaAmortizacionPorHora(data) {
+  const c = data.calculadoraState || {};
+  const vidaUtil = Number(c.vidaUtilHoras) || 0;
+  const horasUso = Number(c.horasUsoMensual) || 0;
+  const amortizacion = vidaUtil > 0 ? (Number(c.precioImpresora) || 0) / vidaUtil : 0;
+  const mantenimiento = horasUso > 0 ? (Number(c.mantenimientoMes) || 0) / horasUso : 0;
+  return amortizacion + mantenimiento;
+}
+
+function amortizacionDeVenta(data, venta) {
+  const registrada = Number(venta.amortizacion) || 0;
+  if (registrada > 0) return registrada;
+  const cantidad = Math.max(0, Number(venta.cantidad) || 0);
+  const tasaHora = tasaAmortizacionPorHora(data);
+
+  if (venta.tipo === "producto") {
+    const producto = (data.products || []).find((item) => item.id === venta.refId);
+    if (!producto) return 0;
+    const porUnidad = Number(producto.amortizacionPorUnidad) || Number(producto.costosDetalle?.amortizacion) || 0;
+    if (porUnidad > 0) return Math.round(porUnidad * cantidad);
+    const horasPorUnidad = Number(producto.tiempoImpresionHoras) || Number(producto.costosDetalle?.tiempoHoras) || 0;
+    return Math.round(horasPorUnidad * tasaHora * cantidad);
+  }
+
+  if (venta.tipo === "pedido") {
+    const pedido = (data.orders || []).find((item) => item.id === venta.refId);
+    if (!pedido) return 0;
+    const amortizacionPedido = Number(pedido.amortizacionEstimado) ||
+      Math.round((Number(pedido.tiempoEstimado) || 0) * tasaHora);
+    const precioTotal = Number(pedido.precioTotal) || 0;
+    if (precioTotal > 0) return Math.round(amortizacionPedido * (Number(venta.monto) || 0) / precioTotal);
+    return amortizacionPedido;
+  }
+
+  return 0;
+}
+
 function impresorasActuales(data) {
   if (Array.isArray(data.impresoras) && data.impresoras.length) return data.impresoras;
-  const amortizadoPrevio = (data.ventas || []).reduce((sum, venta) => sum + (Number(venta.amortizacion) || 0), 0);
+  const amortizadoPrevio = (data.ventas || []).reduce((sum, venta) => sum + amortizacionDeVenta(data, venta), 0);
   return [{
     id: "impresora-principal",
     nombre: data.calculadoraState?.nombreImpresora || "Creality Hi Combo",
