@@ -936,7 +936,7 @@ export default function App() {
             ) : tab === "ejecutivo" ? (
               <DashboardEjecutivo data={data} updateConfig={updateConfig} onNavigate={setTab} />
             ) : (
-              <Calculadora stock={[...data.stock, ...(data.costosCompartidos?.materiales || []).filter((material) => !data.stock.some((item) => item.id === material.id))]} purchases={data.purchases} addProduct={addProduct} addOrder={addOrder} calc={data.calculadoraState} updateCalc={updateCalculadoraState} />
+              <Calculadora stock={[...data.stock, ...(data.costosCompartidos?.materiales || []).filter((material) => !data.stock.some((item) => item.id === material.id))]} purchases={data.purchases} addProduct={addProduct} addOrder={addOrder} calc={data.calculadoraState} updateCalc={updateCalculadoraState} sharedMaterials={data.costosCompartidos?.materiales || []} updateSharedCosts={updateSharedCosts} />
             )}
           </main>
         </div>
@@ -3516,7 +3516,7 @@ function Slider({ label, value, onChange, min = 0, max = 100, step = 1, suffix =
   );
 }
 
-function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc }) {
+function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc, sharedMaterials = [], updateSharedCosts }) {
   const c = calc || {};
   const [open, setOpen] = useState({ bandejas: true, material: true, electricidad: true, amortizacion: false, extras: false, margen: true, ...(c.open || {}) });
   const toggle = (k) => setOpen({ ...open, [k]: !open[k] });
@@ -3536,6 +3536,8 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
   const [bandejas, setBandejas] = useState(c.bandejas?.length ? c.bandejas : [{ id: uid(), cantidad: 1, unidades: 1, gramos: c.peso ?? 50, horas: c.horas ?? 3, minutos: c.minutos ?? 0 }]);
   const [precioKg, setPrecioKg] = useState(c.precioKg ?? 15000);
   const [desperdicio, setDesperdicio] = useState(c.desperdicio ?? 10);
+  const [mostrarNuevoFilamento, setMostrarNuevoFilamento] = useState(false);
+  const [nuevoFilamento, setNuevoFilamento] = useState({ marca: "", material: "", precioKg: String(c.precioKg ?? 25000) });
 
   const [potenciaW, setPotenciaW] = useState(c.potenciaW ?? 150);
   const [precioKwh, setPrecioKwh] = useState(c.precioKwh ?? 120);
@@ -3664,6 +3666,26 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
     if (s) setPrecioKg(s.precioKg || 0);
   }, [selStock, stock]);
 
+  const guardarCostosCompartidos = () => {
+    if (!updateSharedCosts) return;
+    const materiales = sharedMaterials.map((item) => item.id === selStock ? { ...item, precioKg: Number(precioKg) || 0 } : item);
+    const stockPrices = selStock && !sharedMaterials.some((item) => item.id === selStock) ? { [selStock]: Number(precioKg) || 0 } : {};
+    updateSharedCosts({ stockPrices, materiales, precioKwh: Number(precioKwh) || 0 });
+  };
+
+  const guardarNuevoFilamento = (event) => {
+    event.preventDefault();
+    const materialNombre = nuevoFilamento.material.trim();
+    const valor = Number(nuevoFilamento.precioKg);
+    if (!materialNombre || valor <= 0 || !updateSharedCosts) return;
+    const material = { id: uid(), marca: nuevoFilamento.marca.trim(), material: materialNombre, precioKg: valor };
+    updateSharedCosts({ materiales: [...sharedMaterials, material], precioKwh: Number(precioKwh) || 0 });
+    setSelStock(material.id);
+    setPrecioKg(String(valor));
+    setMostrarNuevoFilamento(false);
+    setNuevoFilamento({ marca: "", material: "", precioKg: String(valor) });
+  };
+
   const cantidadBandejas = bandejas.reduce((sum, item) => sum + Math.max(0, Number(item.cantidad) || 0), 0);
   const unidadesTotales = bandejas.reduce((sum, item) => sum + Math.max(0, Number(item.cantidad) || 0) * Math.max(1, Number(item.unidades) || 1), 0);
   const peso = bandejas.reduce((sum, item) => sum + Math.max(0, Number(item.cantidad) || 0) * Math.max(0, Number(item.gramos) || 0), 0);
@@ -3789,16 +3811,30 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
           </AccordionSection>
           <AccordionSection icon={Tags} color="accent" title="Material" subtitle="Filamento y desperdicio" open={open.material} onToggle={() => toggle("material")}>
             <label>
-              Filamento del stock (opcional)
+              Filamento compartido
               <select value={selStock} onChange={(e) => setSelStock(e.target.value)}>
                 <option value="">— completar precio manualmente —</option>
                 {stock.map((s) => (
-                  <option key={s.id} value={s.id}>{s.marca ? `${s.marca} · ` : ""}{s.material} {s.color} ({formatARS(s.precioKg)}/kg)</option>
+                  <option key={s.id} value={s.id}>{s.marca ? `${s.marca} · ` : ""}{s.material}{s.color ? ` · ${s.color}` : ""} ({formatARS(s.precioKg)}/kg)</option>
                 ))}
               </select>
             </label>
+            <div className="form-actions" style={{ justifyContent: "flex-start", marginTop: 0 }}>
+              <button type="button" className="btn-secondary" onClick={() => { setNuevoFilamento({ marca: "", material: "", precioKg: String(precioKg || 25000) }); setMostrarNuevoFilamento((visible) => !visible); }}>
+                <Plus size={14} /> Añadir filamento compartido
+              </button>
+            </div>
+            {mostrarNuevoFilamento && (
+              <form className="form-row" onSubmit={guardarNuevoFilamento}>
+                <label>Material / nombre<input value={nuevoFilamento.material} onChange={(e) => setNuevoFilamento((actual) => ({ ...actual, material: e.target.value }))} placeholder="PLA, PETG…" required /></label>
+                <label>Marca (opcional)<input value={nuevoFilamento.marca} onChange={(e) => setNuevoFilamento((actual) => ({ ...actual, marca: e.target.value }))} placeholder="Marca del filamento" /></label>
+                <label>Precio por kilo (ARS)<input type="number" min="1" value={nuevoFilamento.precioKg} onChange={(e) => setNuevoFilamento((actual) => ({ ...actual, precioKg: e.target.value }))} required /></label>
+                <div className="form-actions"><button type="submit" className="btn-accent">Guardar y seleccionar</button></div>
+              </form>
+            )}
             <label>Precio filamento (ARS/kg)<input type="number" min="0" value={precioKg} onChange={(e) => setPrecioKg(e.target.value)} /></label>
             <Slider label="Desperdicio / fallos" value={desperdicio} onChange={setDesperdicio} max={40} />
+            <p className="hint">Al enviar el producto, queda vinculado a este filamento para que los cambios futuros de precio se apliquen.</p>
           </AccordionSection>
 
           <AccordionSection icon={Zap} color="teal" title="Electricidad y tiempo" subtitle="Consumo de la Hi Combo" open={open.electricidad} onToggle={() => toggle("electricidad")}>
@@ -3810,6 +3846,8 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc 
               <label>Tu valor/hora (ARS)<input type="number" min="0" value={valorHora} onChange={(e) => setValorHora(e.target.value)} /></label>
               <label>Horas de trabajo personal<input type="number" min="0" step="0.1" value={horasTrabajoPersonal} onChange={(e) => setHorasTrabajoPersonal(e.target.value)} /></label>
             </div>
+            <button type="button" className="btn-secondary" onClick={guardarCostosCompartidos}><Zap size={14} /> Guardar costos compartidos</button>
+            <p className="hint">Guarda el precio del filamento seleccionado y el kWh, y actualiza el costo de los productos vinculados.</p>
           </AccordionSection>
 
           <AccordionSection icon={Gauge} color="violet" title="Amortización de impresora" subtitle="Creality Hi Combo" open={open.amortizacion} onToggle={() => toggle("amortizacion")}>
