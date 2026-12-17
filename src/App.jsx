@@ -602,8 +602,11 @@ export default function App() {
 
   const addProduct = (item) => persist({ ...data, products: [...data.products, { id: uid(), ...item }] });
   const updateProduct = (id, patch) => persist({ ...data, products: data.products.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
-  const updateSharedCosts = ({ stockPrices = {}, materiales = data.costosCompartidos?.materiales || [], precioKwh }) => {
-    const nuevoPrecioKwh = Number(precioKwh) || 0;
+  const updateSharedCosts = ({ stockPrices = {}, materiales: materialesActualizados, precioKwh }) => {
+    const materiales = materialesActualizados ?? data.costosCompartidos?.materiales ?? [];
+    const nuevoPrecioKwh = precioKwh == null
+      ? Number(data.costosCompartidos?.precioKwh ?? data.calculadoraState?.precioKwh) || 0
+      : Number(precioKwh) || 0;
     const stock = data.stock.map((item) => {
       const sharedItem = materiales.find((material) => material.id === item.id);
       if (sharedItem) return { ...item, marca: sharedItem.marca || item.marca, material: sharedItem.material || item.material, precioKg: Number(sharedItem.precioKg) || 0 };
@@ -3537,6 +3540,8 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc,
   const [precioKg, setPrecioKg] = useState(c.precioKg ?? 15000);
   const [desperdicio, setDesperdicio] = useState(c.desperdicio ?? 10);
   const [mostrarNuevoFilamento, setMostrarNuevoFilamento] = useState(false);
+  const [editandoPrecioMaterial, setEditandoPrecioMaterial] = useState(false);
+  const [editandoPrecioKwh, setEditandoPrecioKwh] = useState(false);
   const [nuevoFilamento, setNuevoFilamento] = useState({ marca: "", material: "", precioKg: String(c.precioKg ?? 25000) });
 
   const [potenciaW, setPotenciaW] = useState(c.potenciaW ?? 150);
@@ -3666,11 +3671,18 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc,
     if (s) setPrecioKg(s.precioKg || 0);
   }, [selStock, stock]);
 
-  const guardarCostosCompartidos = () => {
-    if (!updateSharedCosts) return;
+  const guardarPrecioMaterialCompartido = () => {
+    if (!updateSharedCosts || !selStock) return;
     const materiales = sharedMaterials.map((item) => item.id === selStock ? { ...item, precioKg: Number(precioKg) || 0 } : item);
-    const stockPrices = selStock && !sharedMaterials.some((item) => item.id === selStock) ? { [selStock]: Number(precioKg) || 0 } : {};
-    updateSharedCosts({ stockPrices, materiales, precioKwh: Number(precioKwh) || 0 });
+    const stockPrices = !sharedMaterials.some((item) => item.id === selStock) ? { [selStock]: Number(precioKg) || 0 } : {};
+    updateSharedCosts({ stockPrices, materiales });
+    setEditandoPrecioMaterial(false);
+  };
+
+  const guardarPrecioElectricidad = () => {
+    if (!updateSharedCosts) return;
+    updateSharedCosts({ precioKwh: Number(precioKwh) || 0 });
+    setEditandoPrecioKwh(false);
   };
 
   const guardarNuevoFilamento = (event) => {
@@ -3832,7 +3844,14 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc,
                 <div className="form-actions"><button type="submit" className="btn-accent">Guardar y seleccionar</button></div>
               </form>
             )}
-            <label>Precio filamento (ARS/kg)<input type="number" min="0" value={precioKg} onChange={(e) => setPrecioKg(e.target.value)} /></label>
+            <label>Precio filamento (ARS/kg)<input type="number" min="0" value={precioKg} readOnly={!editandoPrecioMaterial} onChange={(e) => setPrecioKg(e.target.value)} /></label>
+            <div className="form-actions" style={{ justifyContent: "flex-start", marginTop: 0 }}>
+              {editandoPrecioMaterial ? (
+                <button type="button" className="btn-accent" onClick={guardarPrecioMaterialCompartido}>Guardar precio del filamento</button>
+              ) : (
+                <button type="button" className="btn-secondary" onClick={() => setEditandoPrecioMaterial(true)}>Editar precio guardado</button>
+              )}
+            </div>
             <Slider label="Desperdicio / fallos" value={desperdicio} onChange={setDesperdicio} max={40} />
             <p className="hint">Al enviar el producto, queda vinculado a este filamento para que los cambios futuros de precio se apliquen.</p>
           </AccordionSection>
@@ -3840,14 +3859,20 @@ function Calculadora({ stock, purchases, addProduct, addOrder, calc, updateCalc,
           <AccordionSection icon={Zap} color="teal" title="Electricidad y tiempo" subtitle="Consumo de la Hi Combo" open={open.electricidad} onToggle={() => toggle("electricidad")}>
             <div className="form-row">
               <label>Potencia impresora (W)<input type="number" min="0" value={potenciaW} onChange={(e) => setPotenciaW(e.target.value)} /></label>
-              <label>Precio kWh (ARS)<input type="number" min="0" value={precioKwh} onChange={(e) => setPrecioKwh(e.target.value)} /></label>
+              <label>Precio kWh (ARS)<input type="number" min="0" value={precioKwh} readOnly={!editandoPrecioKwh} onChange={(e) => setPrecioKwh(e.target.value)} /></label>
             </div>
             <div className="form-row">
               <label>Tu valor/hora (ARS)<input type="number" min="0" value={valorHora} onChange={(e) => setValorHora(e.target.value)} /></label>
               <label>Horas de trabajo personal<input type="number" min="0" step="0.1" value={horasTrabajoPersonal} onChange={(e) => setHorasTrabajoPersonal(e.target.value)} /></label>
             </div>
-            <button type="button" className="btn-secondary" onClick={guardarCostosCompartidos}><Zap size={14} /> Guardar costos compartidos</button>
-            <p className="hint">Guarda el precio del filamento seleccionado y el kWh, y actualiza el costo de los productos vinculados.</p>
+            <div className="form-actions" style={{ justifyContent: "flex-start", marginTop: 0 }}>
+              {editandoPrecioKwh ? (
+                <button type="button" className="btn-accent" onClick={guardarPrecioElectricidad}><Zap size={14} /> Guardar precio de electricidad</button>
+              ) : (
+                <button type="button" className="btn-secondary" onClick={() => setEditandoPrecioKwh(true)}><Pencil size={14} /> Editar precio guardado</button>
+              )}
+            </div>
+            <p className="hint">Al guardar, se recalculan los costos de los productos vinculados.</p>
           </AccordionSection>
 
           <AccordionSection icon={Gauge} color="violet" title="Amortización de impresora" subtitle="Creality Hi Combo" open={open.amortizacion} onToggle={() => toggle("amortizacion")}>
