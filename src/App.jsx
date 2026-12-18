@@ -311,6 +311,7 @@ const defaultData = {
   orders: [],
   stock: [],
   products: [],
+  deletedProductIds: [],
   purchases: [],
   ideas: [],
   ventas: [],
@@ -672,7 +673,11 @@ export default function App() {
     ...data,
     products: data.products.map((product) => ({ ...product, ...(patches[product.id] || {}) })),
   });
-  const deleteProduct = (id) => persist({ ...data, products: data.products.filter((p) => p.id !== id) });
+  const deleteProduct = (id) => persist({
+    ...data,
+    products: data.products.filter((product) => product.id !== id),
+    deletedProductIds: [...new Set([...(data.deletedProductIds || []), id])],
+  });
 
   const addPurchase = (item) => persist({ ...data, purchases: [...data.purchases, { id: uid(), fecha: item.fecha || todayISO(), ...item }] });
   const updatePurchase = (id, patch) => persist({ ...data, purchases: data.purchases.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
@@ -908,8 +913,13 @@ export default function App() {
               <span>{syncStatus.message}</span>
               {syncStatus.state === "conflict" && syncStatus.key && (
                 <div className="sync-actions">
+                  {syncStatus.key === "tinsky-app-data" && (
+                    <button type="button" className="btn-accent" onClick={() => storage.resolveConflict(syncStatus.key, "merge")}>Combinar copias y conservar productos</button>
+                  )}
                   <button type="button" onClick={() => storage.resolveConflict(syncStatus.key, "local")}>Conservar este dispositivo</button>
-                  <button type="button" onClick={() => storage.resolveConflict(syncStatus.key, "cloud")}>Usar copia de la nube</button>
+                  {syncStatus.key !== "tinsky-app-data" && (
+                    <button type="button" onClick={() => storage.resolveConflict(syncStatus.key, "cloud")}>Usar copia de la nube</button>
+                  )}
                 </div>
               )}
             </div>
